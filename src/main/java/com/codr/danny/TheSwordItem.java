@@ -57,9 +57,9 @@ public class TheSwordItem extends SwordItem {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-
         // Don't let dashes interrupt the awakening cutscene
-        if (AwakeningSequence.isActive(player.getUUID())) {
+        if (AwakeningSequence.isActive(player.getUUID())
+                || BowAwakeningSequence.isActive(player.getUUID())) {
             return InteractionResultHolder.pass(stack);
         }
 

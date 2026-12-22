@@ -86,7 +86,8 @@ public class BowPowerDrainSequence {
     }
 
     public static void cancelAndClearDebuffs(ServerPlayer player) {
-        if (ACTIVE_TICKS.remove(player.getUUID()) != null) {
+        if (ACTIVE_TICKS.remove(player.getUUID()) != null
+                && !PowerDrainSequence.isActive(player.getUUID())) {
             player.removeEffect(MobEffects.WEAKNESS);
             player.removeEffect(MobEffects.DIG_SLOWDOWN);
             player.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);

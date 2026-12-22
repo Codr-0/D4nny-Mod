@@ -15,7 +15,13 @@ public class Ryl3yEntity extends PathfinderMob {
         super(type, level);
         this.setCustomName(Component.literal(FakePlayerTabPresence.RYL3Y));
         // Uncomment if you want his nametag visible from afar / through walls like a real player
-        // this.setCustomNameVisible(true);
+        this.setCustomNameVisible(true);
+        this.setPersistenceRequired();
+    }
+
+    @Override
+    public boolean removeWhenFarAway(double distanceToClosestPlayer) {
+        return false;
     }
 
     @Override

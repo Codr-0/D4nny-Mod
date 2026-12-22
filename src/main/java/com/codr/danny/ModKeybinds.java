@@ -72,7 +72,7 @@ public class ModKeybinds {
                 LAST_DOWN[i] = down;
                 PacketDistributor.sendToServer(new ModAbilityPayload(i, down));
             } else if (clicked && !down) {
-                // Catches quick press+release taps that happen between two client ticks
+                // Catches quick press+release taps between client ticks
                 PacketDistributor.sendToServer(new ModAbilityPayload(i, true));
                 PacketDistributor.sendToServer(new ModAbilityPayload(i, false));
             }

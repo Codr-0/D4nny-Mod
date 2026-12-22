@@ -40,9 +40,10 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
+import net.minecraft.ChatFormatting;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
@@ -360,16 +361,18 @@ public class ModEvents {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         AwakeningSequence.tick(player);
         PowerDrainSequence.tick(player);
-        AwakeningSequence.tick(player);
-        PowerDrainSequence.tick(player);
         BowAwakeningSequence.tick(player);
         BowPowerDrainSequence.tick(player);
 
         UUID id = player.getUUID();
 
-        // Check D4nny_ progression flags twice a second (full Netherite + Mace)
-        if (player.isAlive() && player.tickCount % 10 == 0) {
-            checkDannyTriggers(player);
+        // Block grabbing the_apple alone (Creative, /give, pickups, cursor drag)
+        if (player.isAlive()
+                && !AwakeningSequence.isActive(id)
+                && hasItem(player, ModItems.THE_APPLE.get())
+                && !isWorthyOfApple(player)) {
+            removeAllApples(player);
+            punishUnworthy(player, "you're not worthy");
         }
 
         // Drain power if the sword leaves the player's inventory by ANY means
@@ -412,12 +415,6 @@ public class ModEvents {
         if (event.getEntity() instanceof ServerPlayer player
                 && (AwakeningSequence.isActive(player.getUUID())
                 || BowAwakeningSequence.isActive(player.getUUID()))) {
-            event.setCanceled(true);
-            return;
-        }
-        // 1. Completely invulnerable while the awakening cutscene plays
-        if (event.getEntity() instanceof ServerPlayer player
-                && AwakeningSequence.isActive(player.getUUID())) {
             event.setCanceled(true);
             return;
         }
@@ -471,7 +468,6 @@ public class ModEvents {
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             // In onPlayerRespawn:
-            PowerDrainSequence.clearTracking(player.getUUID());
             BowPowerDrainSequence.clearTracking(player.getUUID());
             PowerDrainSequence.clearTracking(player.getUUID());
             if (player.getData(ModAttachments.AWAKENED.get())) {
@@ -486,98 +482,28 @@ public class ModEvents {
             // In onPlayerLoggedOut:
             AwakeningSequence.abort(player);
             PowerDrainSequence.finishImmediately(player);
+            UNWORTHY_COOLDOWN.remove(player.getUUID());
             BowAwakeningSequence.abort(player);
             BowPowerDrainSequence.finishImmediately(player);
-            AwakeningSequence.abort(player);
-            PowerDrainSequence.finishImmediately(player);
-        }
-    }
-    private static void checkDannyTriggers(ServerPlayer player) {
-        // Check if a refused 10-day mercy timer has expired
-        long dueDayTime = player.getData(ModAttachments.FIGHT_DUE_DAY_TIME.get());
-        if (dueDayTime >= 0L && player.level() instanceof ServerLevel level
-                && level.getDayTime() >= dueDayTime) {
-            player.setData(ModAttachments.FIGHT_DUE_DAY_TIME.get(), -1L);
-            spawnDannyForPlayer(player, true);
-            return;
-        }
-
-        boolean hasFullNetherite = player.getData(ModAttachments.FULL_NETHERITE_REACHED.get());
-        if (!hasFullNetherite && isWearingFullNetherite(player)) {
-            player.setData(ModAttachments.FULL_NETHERITE_REACHED.get(), true);
-            hasFullNetherite = true;
-            onFullNetheriteReached(player);
-        }
-
-        boolean hasMace = player.getData(ModAttachments.MACE_OBTAINED.get());
-        if (!hasMace && hasItem(player, Items.MACE)) {
-            player.setData(ModAttachments.MACE_OBTAINED.get(), true);
-            hasMace = true;
-            onMaceObtained(player);
-        }
-
-        if (hasFullNetherite && hasMace && !player.getData(ModAttachments.DANNY_TRIGGERED.get())) {
-            player.setData(ModAttachments.DANNY_TRIGGERED.get(), true);
-            spawnDannyForPlayer(player, false);
         }
     }
 
-    private static boolean isWearingFullNetherite(ServerPlayer player) {
-        return player.getItemBySlot(EquipmentSlot.HEAD).is(Items.NETHERITE_HELMET)
-                && player.getItemBySlot(EquipmentSlot.CHEST).is(Items.NETHERITE_CHESTPLATE)
-                && player.getItemBySlot(EquipmentSlot.LEGS).is(Items.NETHERITE_LEGGINGS)
-                && player.getItemBySlot(EquipmentSlot.FEET).is(Items.NETHERITE_BOOTS);
+    private static final Map<UUID, Long> UNWORTHY_COOLDOWN = new HashMap<>();
+
+    public static boolean isWorthyOfApple(ServerPlayer player) {
+        return player.getData(ModAttachments.AWAKENED.get())
+                || hasItem(player, ModItems.THE_SWORD.get());
     }
 
-    private static void onFullNetheriteReached(ServerPlayer player) {
-        // Temporary check indicator — replace with stalking/sign ARG event later
-        player.displayClientMessage(Component.literal("[d4nny debug] full netherite checked"), true);
-    }
+    public static void punishUnworthy(ServerPlayer player, String message) {
+        long now = player.level().getGameTime();
+        Long readyAt = UNWORTHY_COOLDOWN.get(player.getUUID());
+        if (readyAt != null && now < readyAt) return;
+        UNWORTHY_COOLDOWN.put(player.getUUID(), now + 40L);
 
-    private static void onMaceObtained(ServerPlayer player) {
-        // Temporary check indicator — replace with stalking/sign ARG event later
-        player.displayClientMessage(Component.literal("[d4nny debug] mace checked"), true);
-    }
-
-    public static void spawnDannyForPlayer(ServerPlayer player, boolean forcedReturn) {
-        if (!(player.level() instanceof ServerLevel level)) return;
-
-        Vec3 spawnPos = findSafeSpawnPos(level, player, 10.0);
-        D4nnyEntity danny = ModEntities.D4NNY.get().create(level);
-        if (danny == null) return;
-
-        danny.moveTo(spawnPos.x, spawnPos.y, spawnPos.z, 0.0F, 0.0F);
-        if (forcedReturn) {
-            danny.getPersistentData().putBoolean(D4nnySpawnRitual.FORCED_RETURN_TAG, true);
-        } else {
-            danny.getPersistentData().putBoolean(D4nnySpawnRitual.PROGRESSION_SPAWN_TAG, true);
-        }
-        level.addFreshEntity(danny); // automatically triggers D4nnySpawnRitual
-    }
-
-    private static Vec3 findSafeSpawnPos(ServerLevel level, ServerPlayer player, double distance) {
-        Vec3 look = player.getLookAngle();
-        Vec3 flat = new Vec3(look.x, 0.0, look.z);
-        flat = flat.lengthSqr() < 0.001 ? new Vec3(0.0, 0.0, 1.0) : flat.normalize();
-
-        int targetX = Mth.floor(player.getX() + flat.x * distance);
-        int targetZ = Mth.floor(player.getZ() + flat.z * distance);
-        int baseY = player.blockPosition().getY();
-
-        // Check closest to the player's own floor first so he spawns indoors/in caves instead of on roofs
-        int[] offsets = {0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8};
-        for (int dy : offsets) {
-            BlockPos feet = new BlockPos(targetX, baseY + dy, targetZ);
-            BlockPos below = feet.below();
-            BlockPos head = feet.above();
-            boolean solidGround = !level.getBlockState(below).getCollisionShape(level, below).isEmpty();
-            boolean clearFeet = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
-            boolean clearHead = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
-            if (solidGround && clearFeet && clearHead) {
-                return new Vec3(targetX + 0.5, feet.getY(), targetZ + 0.5);
-            }
-        }
-
-        return new Vec3(player.getX() + flat.x * 5.0, player.getY(), player.getZ() + flat.z * 5.0);
+        player.sendSystemMessage(Component.literal(message).withStyle(ChatFormatting.DARK_RED));
+        player.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 60, 0, false, false, false));
+        player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.ELDER_GUARDIAN_CURSE, SoundSource.PLAYERS, 0.55F, 0.72F);
     }
 }

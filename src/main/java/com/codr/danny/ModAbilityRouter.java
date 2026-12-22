@@ -14,10 +14,10 @@ import java.util.UUID;
 @EventBusSubscriber(modid = D4nny.MODID)
 public class ModAbilityRouter {
 
-    public static final int ABILITY_1 = 0; // R - Weapon active (Bow Slice Arrow)
-    public static final int ABILITY_2 = 1; // G - Hold Laser Eyes
-    public static final int ABILITY_3 = 2; // V - Toggle Creative-style Flight (10s)
-    public static final int ABILITY_4 = 3; // X - Super-Sense (40-block red outline, 20s)
+    public static final int ABILITY_1 = 0; // Default R - Weapon active (Bow Slice Arrow)
+    public static final int ABILITY_2 = 1; // Default G - Reserved (Laser Eyes)
+    public static final int ABILITY_3 = 2; // Default V - Reserved (Power Flight)
+    public static final int ABILITY_4 = 3; // Default X - Reserved (Super-Sense)
 
     public static final int SLOT_COUNT = 4;
 
@@ -34,9 +34,9 @@ public class ModAbilityRouter {
 
         switch (slot) {
             case ABILITY_1 -> handleAbility1(player, pressed);
-            case ABILITY_2 -> SuperSteveManager.onLaserInput(player, pressed);
-            case ABILITY_3 -> SuperSteveManager.onFlightInput(player, pressed);
-            case ABILITY_4 -> SuperSteveManager.onSuperSenseInput(player, pressed);
+            case ABILITY_2, ABILITY_3, ABILITY_4 -> {
+                // Reserved for N0ah_'s chestplate abilities later
+            }
             default -> { }
         }
     }

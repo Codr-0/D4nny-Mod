@@ -69,7 +69,7 @@ public class SuperSenseClient {
         Scoreboard sb = mc.level.getScoreboard();
         PlayerTeam redTeam = sb.getPlayerTeam(TEAM_NAME);
 
-        Iterator> it = ACTIVE_TARGETS.entrySet().iterator();
+        var it = ACTIVE_TARGETS.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<String, SavedTeam> entry = it.next();
             SavedTeam saved = entry.getValue();

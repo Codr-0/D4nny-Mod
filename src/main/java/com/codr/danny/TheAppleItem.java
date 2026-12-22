@@ -22,9 +22,15 @@ public class TheAppleItem extends Item {
     @Override
     public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity) {
         if (!level.isClientSide && entity instanceof ServerPlayer player) {
+            if (!ModEvents.isWorthyOfApple(player)) {
+                ModEvents.removeAllApples(player);
+                ModEvents.punishUnworthy(player, "you're not worthy");
+                return ItemStack.EMPTY;
+            }
             // Same hunger/saturation restore as a normal Golden Apple
             player.getFoodData().eat(4, 9.6F);
-
+            // Same hunger/saturation restore as a normal Golden Apple
+            player.getFoodData().eat(4, 9.6F);
             // 2 extra yellow hearts (Absorption I = 4 HP)
             player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, EFFECT_DURATION, 0));
             // Resistance II, Strength I, Haste I, Fire Resistance, Regeneration I

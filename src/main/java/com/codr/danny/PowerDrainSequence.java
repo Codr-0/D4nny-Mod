@@ -35,6 +35,10 @@ public class PowerDrainSequence {
 
     private static final Map<UUID, Integer> ACTIVE_TICKS = new HashMap<>();
 
+    public static boolean isActive(UUID playerId) {
+        return ACTIVE_TICKS.containsKey(playerId);
+    }
+
     public static void start(ServerPlayer player) {
         UUID id = player.getUUID();
         player.setData(ModAttachments.AWAKENED.get(), false);

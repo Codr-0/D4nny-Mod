@@ -13,7 +13,7 @@ import net.neoforged.neoforge.client.event.ViewportEvent;
 @EventBusSubscriber(modid = D4nny.MODID, value = Dist.CLIENT)
 public class AwakeningClientFx {
 
-    private static final int SHIVER_TOTAL_TICKS = 100; // 5 seconds
+    private static final int SHIVER_TOTAL_TICKS = 200; // 10 seconds
 
     private static float darkness = 0.0F;
     private static float targetDarkness = 0.0F;
@@ -28,6 +28,7 @@ public class AwakeningClientFx {
         Minecraft mc = Minecraft.getInstance();
         switch (action) {
             case AwakeningFxPayload.ACTION_PICKUP -> {
+                dannyDarkTicks = 0;
                 mc.getMusicManager().stopPlaying();
                 mc.getSoundManager().stop(null, SoundSource.MUSIC);
                 targetDarkness = 1.0F;
@@ -83,6 +84,7 @@ public class AwakeningClientFx {
                 dannyDarkTicks = 75; // holds ~3.75s dark before smoothly clearing
             }
             case AwakeningFxPayload.ACTION_BOW_PICKUP -> {
+                dannyDarkTicks = 0;
                 mc.getMusicManager().stopPlaying();
                 mc.getSoundManager().stop(null, SoundSource.MUSIC);
                 targetDarkness = 0.92F;
@@ -117,6 +119,8 @@ public class AwakeningClientFx {
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        ModKeybinds.poll(mc);
+
         if (mc.level == null) {
             handleAction(AwakeningFxPayload.ACTION_RESET);
             return;
