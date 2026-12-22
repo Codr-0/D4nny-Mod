@@ -18,6 +18,11 @@ public class ModItems {
 
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(D4nny.MODID);
 
+    public static final DeferredItem<Item> THE_BOW = ITEMS.register(
+            "the_bow",
+            () -> new TheBowItem(new Item.Properties().durability(384))
+    );
+
     public static final DeferredItem<TheSwordItem> THE_SWORD = ITEMS.register("the_sword",
             () -> new TheSwordItem(new Item.Properties()
                     .stacksTo(1)

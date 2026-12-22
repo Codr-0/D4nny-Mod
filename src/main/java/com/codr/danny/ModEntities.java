@@ -18,7 +18,14 @@ public class ModEntities {
                     .clientTrackingRange(10)
                     .build("d4nny"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<Ryl3yEntity>> RYL3Y =
+            ENTITY_TYPES.register("ryl3y", () -> EntityType.Builder.of(Ryl3yEntity::new, MobCategory.MISC)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(10)
+                    .build("ryl3y"));
+
     public static void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(D4NNY.get(), D4nnyEntity.createAttributes().build());
+        event.put(ModEntities.RYL3Y.get(), Ryl3yEntity.createAttributes().build());
     }
 }

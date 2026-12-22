@@ -12,5 +12,7 @@
   "d4nny.configuration.magicNumber": "Magic Number",
   "entity.d4nny.d4nny": "D4nny_",
   "item.d4nny.the_sword": "the sword",
-  "item.d4nny.the_apple": "the apple"
+  "item.d4nny.the_apple": "the apple",
+  "item.d4nny.the_bow": "the bow",
+  "entity.d4nny.ryl3y": "Ryl3y_"
 }

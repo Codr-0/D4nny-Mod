@@ -303,11 +303,12 @@ public class D4nnyFinale {
         D4nnyPhase2AI.applyMaxHealth(danny);
         danny.setHealth(danny.getMaxHealth());
 
-        // Restore Phase 2 armor (no helmet) + a PLAIN diamond sword (never the_sword in hand)
-        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.FEET, r.savedFeet);
-        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.LEGS, r.savedLegs);
-        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.CHEST, r.savedChest);
+        // Respawn naked (no armor) with just a PLAIN diamond sword (never the_sword in hand)
+        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.FEET, ItemStack.EMPTY);
+        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.LEGS, ItemStack.EMPTY);
+        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.CHEST, ItemStack.EMPTY);
         D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.HEAD, ItemStack.EMPTY);
+        D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.OFFHAND, ItemStack.EMPTY);
         D4nnyCombatCore.equipNoDrop(danny, EquipmentSlot.MAINHAND, D4nnyCombatCore.createSword());
 
         level.addFreshEntity(danny);
@@ -507,9 +508,14 @@ public class D4nnyFinale {
         BlockPos signPos = findSideSignSpot(level, danny, target);
         if (signPos == null) return null;
 
-        Vec3 toPlayer = D4nnyCombatCore.flatDir(Vec3.atCenterOf(signPos), target.position());
-        float yawToPlayer = (float) (Math.atan2(toPlayer.z, toPlayer.x) * (180.0 / Math.PI)) - 90.0F;
-        int rotation = RotationSegment.convertToSegment(yawToPlayer);
+        // Point the sign's front text straight at D4nny_ (the one placing and typing on it).
+        // If the fallback dropped it on D4nny_'s own block, fall back to the direction away from the player.
+        Vec3 signCenter = Vec3.atCenterOf(signPos);
+        Vec3 toDanny = danny.position().subtract(signCenter).horizontalDistanceSqr() > 0.01
+                ? D4nnyCombatCore.flatDir(signCenter, danny.position())
+                : D4nnyCombatCore.flatDir(target.position(), danny.position());
+        float yawToDanny = (float) (-Mth.atan2(toDanny.x, toDanny.z) * (180.0 / Math.PI));
+        int rotation = RotationSegment.convertToSegment(yawToDanny);
 
         BlockState signState = Blocks.OAK_SIGN.defaultBlockState()
                 .setValue(StandingSignBlock.ROTATION, rotation);
@@ -527,7 +533,7 @@ public class D4nnyFinale {
         }
 
         danny.swing(InteractionHand.MAIN_HAND);
-        D4nnyCombatCore.playSound(level, Vec3.atCenterOf(signPos), "block.wood.place", SoundSource.HOSTILE, 1.0F, 0.95F);
+        D4nnyCombatCore.playSound(level, signCenter, "block.wood.place", SoundSource.HOSTILE, 1.0F, 0.95F);
         return signPos;
     }
 
