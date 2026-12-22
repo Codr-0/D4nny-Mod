@@ -167,7 +167,13 @@ public class D4nnySpawnRitual {
         if (!(event.getEntity() instanceof D4nnyEntity danny)) return;
 
         // Don't replay the entrance when reloading chunks from disk
-        if (event.loadedFromDisk()) return;
+        // Don't replay the entrance when reloading chunks from disk
+        if (event.loadedFromDisk()) {
+            if (danny.isAlive()) {
+                FakePlayerTabPresence.join(level, FakePlayerTabPresence.DANNY, false);
+            }
+            return;
+        }
         if (danny.getPersistentData().getBoolean(RITUAL_DONE_TAG)) return;
 
         danny.getPersistentData().putBoolean(RITUAL_DONE_TAG, true);
@@ -405,6 +411,7 @@ public class D4nnySpawnRitual {
                     if (player != null) {
                         player.setData(ModAttachments.AWAITING_FIGHT_REPLY.get(), false);
                     }
+                    FakePlayerTabPresence.leave(level, FakePlayerTabPresence.DANNY, false);
                     it.remove();
                     continue;
                 }
@@ -478,6 +485,7 @@ public class D4nnySpawnRitual {
                 pos.x, pos.y + 0.8, pos.z, 25, 0.4, 0.6, 0.4, 0.15);
         level.sendParticles(ParticleTypes.LARGE_SMOKE,
                 pos.x, pos.y + 0.3, pos.z, 14, 0.5, 0.3, 0.5, 0.04);
+        FakePlayerTabPresence.leave(level, FakePlayerTabPresence.DANNY, true);
         danny.discard();
     }
 
@@ -521,6 +529,7 @@ public class D4nnySpawnRitual {
             bolt.moveTo(pos);
             bolt.setVisualOnly(true);
             level.addFreshEntity(bolt);
+            FakePlayerTabPresence.join(level, FakePlayerTabPresence.DANNY);
         }
 
         // End portal spawn sound + brief rift particles (no real portal block to avoid accidental teleport)

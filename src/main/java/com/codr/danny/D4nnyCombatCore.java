@@ -128,6 +128,7 @@ public class D4nnyCombatCore {
         CLEAR_COBWEB,
         BREAK_OUT,
         PHASE2_TRANSITION,
+        FINALE_CUTSCENE,
         MACE_LEAP_WINDUP,
         MACE_LEAP_AIR,
         MACE_SLAM_RECOVERY
@@ -298,6 +299,7 @@ public class D4nnyCombatCore {
 
         session.enter(State.EQUIPPING);
         SESSIONS.put(danny.getUUID(), session);
+        FakePlayerTabPresence.join(level, FakePlayerTabPresence.DANNY);
     }
 
     public static int getPhase(D4nnyEntity danny) {
@@ -345,6 +347,7 @@ public class D4nnyCombatCore {
     }
 
     public static void stopFight(D4nnyEntity danny) {
+        D4nnyFinale.abort(danny);
         CombatSession s = SESSIONS.remove(danny.getUUID());
         if (s != null && danny.level() instanceof ServerLevel level) {
             cleanupUtilityState(level, danny, s);
@@ -378,7 +381,7 @@ public class D4nnyCombatCore {
         if (session == null) return;
 
         // Completely invulnerable (no hit flash, knockback, or armor loss) during the Phase 2 monologue
-        if (session.state == State.PHASE2_TRANSITION
+        if ((session.state == State.PHASE2_TRANSITION || session.state == State.FINALE_CUTSCENE)
                 && !event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             event.setCanceled(true);
         }
@@ -390,18 +393,21 @@ public class D4nnyCombatCore {
         CombatSession session = SESSIONS.get(danny.getUUID());
         if (session == null || event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
 
-        if (session.state == State.PHASE2_TRANSITION) {
+        if (session.state == State.PHASE2_TRANSITION || session.state == State.FINALE_CUTSCENE) {
             event.setNewDamage(0.0F);
             return;
         }
 
-        // Intercept lethal damage in Phase 1 to shatter his helmet and transition into Phase 2
-        if (session.phase == 1 && danny.level() instanceof ServerLevel level) {
+        if (danny.level() instanceof ServerLevel level) {
             float unabsorbed = Math.max(0.0F, event.getNewDamage() - danny.getAbsorptionAmount());
             if (unabsorbed >= danny.getHealth()) {
                 event.setNewDamage(0.0F);
                 cleanupUtilityState(level, danny, session);
-                D4nnyPhase2AI.beginTransition(level, danny, session);
+                if (session.phase == 1) {
+                    D4nnyPhase2AI.beginTransition(level, danny, session);
+                } else {
+                    D4nnyFinale.begin(level, danny, session);
+                }
             }
         }
     }
@@ -415,6 +421,7 @@ public class D4nnyCombatCore {
         if (session.state == State.MACE_LEAP_AIR
                 || session.state == State.MACE_SLAM_RECOVERY
                 || session.state == State.PHASE2_TRANSITION
+                || session.state == State.FINALE_CUTSCENE
                 || session.fallImmuneTicks > 0) {
             event.setDistance(0.0F);
             event.setCanceled(true);
@@ -486,6 +493,7 @@ public class D4nnyCombatCore {
 
             ServerPlayer target = level.getServer().getPlayerList().getPlayer(session.targetId);
             if (target == null || !target.isAlive() || target.isSpectator() || target.level() != level) {
+                D4nnyFinale.abort(danny);
                 cleanupUtilityState(level, danny, session);
                 danny.stopUsingItem();
                 danny.setSprinting(false);
@@ -502,6 +510,19 @@ public class D4nnyCombatCore {
             }
 
             tickSession(level, danny, target, session);
+
+            if (danny.isRemoved() || !danny.isAlive()) {
+                D4nnyFinale.abort(danny);
+                it.remove();
+            }
+
+            if (!danny.isAlive()) {
+                D4nnyFinale.abort(danny);
+                FakePlayerTabPresence.leave(level, FakePlayerTabPresence.DANNY, false);
+                cleanupUtilityState(level, danny, session);
+                it.remove();
+                continue;
+            }
         }
     }
 
@@ -531,7 +552,8 @@ public class D4nnyCombatCore {
                 || s.state == State.PHASE2_TRANSITION
                 || s.state == State.MACE_LEAP_WINDUP
                 || s.state == State.MACE_LEAP_AIR
-                || s.state == State.MACE_SLAM_RECOVERY;
+                || s.state == State.MACE_SLAM_RECOVERY
+                || s.state == State.FINALE_CUTSCENE;
 
         // 1. Water Bucket MLG interrupt on real falls
         if (!inProtectedState && s.state != State.MLG_WATER && s.mlgCooldown <= 0
@@ -616,6 +638,7 @@ public class D4nnyCombatCore {
             case MACE_LEAP_WINDUP -> D4nnyPhase2AI.tickMaceLeapWindup(level, danny, target, s);
             case MACE_LEAP_AIR -> D4nnyPhase2AI.tickMaceLeapAir(level, danny, target, s);
             case MACE_SLAM_RECOVERY -> D4nnyPhase2AI.tickMaceSlamRecovery(level, danny, target, s);
+            case FINALE_CUTSCENE -> D4nnyFinale.tick(level, danny, target, s);
         }
 
         s.stateTicks++;
