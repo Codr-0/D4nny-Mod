@@ -26,6 +26,7 @@ public class D4nnyClient {
     @SubscribeEvent
     static void onClientSetup(FMLClientSetupEvent event) {
         AwakeningFxPayload.clientHandler = AwakeningClientFx::handleAction;
+        SuperSensePayload.clientHandler = SuperSenseClient::activate;
         // Leave your existing client setup comment and D4nny.LOGGER.info(...) lines here
     } // <-- closes onClientSetup
 

@@ -14,5 +14,10 @@
   "item.d4nny.the_sword": "the sword",
   "item.d4nny.the_apple": "the apple",
   "item.d4nny.the_bow": "the bow",
-  "entity.d4nny.ryl3y": "Ryl3y_"
+  "entity.d4nny.ryl3y": "Ryl3y_",
+  "key.categories.d4nny": "D4nny Mod",
+  "key.d4nny.ability_1": "Weapon Active (Bow Slice)",
+  "key.d4nny.ability_2": "Laser Eyes",
+  "key.d4nny.ability_3": "Power Flight (10s)",
+  "key.d4nny.ability_4": "Super-Sense"
 }
