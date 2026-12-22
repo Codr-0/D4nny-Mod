@@ -40,6 +40,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 import java.util.ArrayList;
@@ -62,8 +63,8 @@ public class D4nnyCombatCore {
     static final int MULTI_GAP_PAUSE_TICKS = 7;   // brief breath between consecutive apples
     static final int EQUIP_STEP_TICKS = 8;        // ~0.4s between sword -> boots -> legs -> chest -> helm
 
-    static final float LOW_HP_FRACTION = 0.45F;      // starts double-gapping + disbelief chats
-    static final float CRITICAL_HP_FRACTION = 0.28F; // can chain up to 3 gaps when far enough
+    static final float LOW_HP_FRACTION = 0.45F;        // starts double-gapping + disbelief chats
+    static final float CRITICAL_HP_FRACTION = 0.28F;   // can chain up to 3 gaps when far enough
     static final double GAP_START_DIST = 6.5;
     static final double MULTI_GAP_SAFE_DIST = 9.0;
     static final double REACH_ATTACK_DASH = 3.15;
@@ -128,7 +129,6 @@ public class D4nnyCombatCore {
         CLEAR_COBWEB,
         BREAK_OUT,
         PHASE2_TRANSITION,
-        FINALE_CUTSCENE,
         MACE_LEAP_WINDUP,
         MACE_LEAP_AIR,
         MACE_SLAM_RECOVERY
@@ -266,6 +266,7 @@ public class D4nnyCombatCore {
 
     public static void startFight(ServerLevel level, D4nnyEntity danny, ServerPlayer target) {
         if (target == null || !target.isAlive() || !danny.isAlive()) return;
+        if (D4nnyFinale.isFinaleActor(danny)) return;
 
         // Suppress vanilla wander/melee/target goals so this controller drives D4nny_ like a player
         danny.goalSelector.disableControlFlag(Goal.Flag.MOVE);
@@ -310,6 +311,11 @@ public class D4nnyCombatCore {
                 : 1;
     }
 
+    public static UUID getTargetId(D4nnyEntity danny) {
+        CombatSession s = SESSIONS.get(danny.getUUID());
+        return s != null ? s.targetId : null;
+    }
+
     public static boolean isInPhase2Transition(D4nnyEntity danny) {
         CombatSession s = SESSIONS.get(danny.getUUID());
         return s != null && s.state == State.PHASE2_TRANSITION;
@@ -347,7 +353,6 @@ public class D4nnyCombatCore {
     }
 
     public static void stopFight(D4nnyEntity danny) {
-        D4nnyFinale.abort(danny);
         CombatSession s = SESSIONS.remove(danny.getUUID());
         if (s != null && danny.level() instanceof ServerLevel level) {
             cleanupUtilityState(level, danny, s);
@@ -367,6 +372,13 @@ public class D4nnyCombatCore {
     // ===== NeoForge Events =====
 
     @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        SESSIONS.clear();
+        activeSwingDannyId = null;
+        activeSwingBlocked = false;
+    }
+
+    @SubscribeEvent
     public static void onShieldBlock(LivingShieldBlockEvent event) {
         if (activeSwingDannyId == null || !event.getBlocked()) return;
         Entity attacker = event.getDamageSource().getEntity();
@@ -381,7 +393,7 @@ public class D4nnyCombatCore {
         if (session == null) return;
 
         // Completely invulnerable (no hit flash, knockback, or armor loss) during the Phase 2 monologue
-        if ((session.state == State.PHASE2_TRANSITION || session.state == State.FINALE_CUTSCENE)
+        if (session.state == State.PHASE2_TRANSITION
                 && !event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             event.setCanceled(true);
         }
@@ -393,21 +405,18 @@ public class D4nnyCombatCore {
         CombatSession session = SESSIONS.get(danny.getUUID());
         if (session == null || event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
 
-        if (session.state == State.PHASE2_TRANSITION || session.state == State.FINALE_CUTSCENE) {
+        if (session.state == State.PHASE2_TRANSITION) {
             event.setNewDamage(0.0F);
             return;
         }
 
-        if (danny.level() instanceof ServerLevel level) {
+        // Intercept lethal damage in Phase 1 only — Phase 2 dies normally to trigger D4nnyFinale
+        if (session.phase == 1 && danny.level() instanceof ServerLevel level) {
             float unabsorbed = Math.max(0.0F, event.getNewDamage() - danny.getAbsorptionAmount());
             if (unabsorbed >= danny.getHealth()) {
                 event.setNewDamage(0.0F);
                 cleanupUtilityState(level, danny, session);
-                if (session.phase == 1) {
-                    D4nnyPhase2AI.beginTransition(level, danny, session);
-                } else {
-                    D4nnyFinale.begin(level, danny, session);
-                }
+                D4nnyPhase2AI.beginTransition(level, danny, session);
             }
         }
     }
@@ -421,7 +430,6 @@ public class D4nnyCombatCore {
         if (session.state == State.MACE_LEAP_AIR
                 || session.state == State.MACE_SLAM_RECOVERY
                 || session.state == State.PHASE2_TRANSITION
-                || session.state == State.FINALE_CUTSCENE
                 || session.fallImmuneTicks > 0) {
             event.setDistance(0.0F);
             event.setCanceled(true);
@@ -487,13 +495,16 @@ public class D4nnyCombatCore {
 
             if (!danny.isAlive()) {
                 cleanupUtilityState(level, danny, session);
+                if (!D4nnyFinale.isPendingRespawn(danny.getUUID())
+                        && !hasOtherLivingDanny(level, danny.getUUID())) {
+                    FakePlayerTabPresence.leave(level, FakePlayerTabPresence.DANNY, false);
+                }
                 it.remove();
                 continue;
             }
 
             ServerPlayer target = level.getServer().getPlayerList().getPlayer(session.targetId);
             if (target == null || !target.isAlive() || target.isSpectator() || target.level() != level) {
-                D4nnyFinale.abort(danny);
                 cleanupUtilityState(level, danny, session);
                 danny.stopUsingItem();
                 danny.setSprinting(false);
@@ -510,20 +521,16 @@ public class D4nnyCombatCore {
             }
 
             tickSession(level, danny, target, session);
+        }
+    }
 
-            if (danny.isRemoved() || !danny.isAlive()) {
-                D4nnyFinale.abort(danny);
-                it.remove();
-            }
-
-            if (!danny.isAlive()) {
-                D4nnyFinale.abort(danny);
-                FakePlayerTabPresence.leave(level, FakePlayerTabPresence.DANNY, false);
-                cleanupUtilityState(level, danny, session);
-                it.remove();
-                continue;
+    private static boolean hasOtherLivingDanny(ServerLevel level, UUID excludeId) {
+        for (Entity entity : level.getAllEntities()) {
+            if (entity instanceof D4nnyEntity d && d.isAlive() && !d.getUUID().equals(excludeId)) {
+                return true;
             }
         }
+        return false;
     }
 
     // ===== Core Dispatch Loop =====
@@ -552,8 +559,7 @@ public class D4nnyCombatCore {
                 || s.state == State.PHASE2_TRANSITION
                 || s.state == State.MACE_LEAP_WINDUP
                 || s.state == State.MACE_LEAP_AIR
-                || s.state == State.MACE_SLAM_RECOVERY
-                || s.state == State.FINALE_CUTSCENE;
+                || s.state == State.MACE_SLAM_RECOVERY;
 
         // 1. Water Bucket MLG interrupt on real falls
         if (!inProtectedState && s.state != State.MLG_WATER && s.mlgCooldown <= 0
@@ -638,7 +644,6 @@ public class D4nnyCombatCore {
             case MACE_LEAP_WINDUP -> D4nnyPhase2AI.tickMaceLeapWindup(level, danny, target, s);
             case MACE_LEAP_AIR -> D4nnyPhase2AI.tickMaceLeapAir(level, danny, target, s);
             case MACE_SLAM_RECOVERY -> D4nnyPhase2AI.tickMaceSlamRecovery(level, danny, target, s);
-            case FINALE_CUTSCENE -> D4nnyFinale.tick(level, danny, target, s);
         }
 
         s.stateTicks++;
