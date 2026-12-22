@@ -1,0 +1,16 @@
+{
+  "itemGroup.d4nny": "Example Mod Tab",
+  "block.d4nny.example_block": "Example Block",
+  "item.d4nny.example_item": "Example Item",
+
+  "d4nny.configuration.title": "D4nny_ Configs",
+  "d4nny.configuration.section.d4nny.common.toml": "D4nny_ Configs",
+  "d4nny.configuration.section.d4nny.common.toml.title": "D4nny_ Configs",
+  "d4nny.configuration.items": "Item List",
+  "d4nny.configuration.logDirtBlock": "Log Dirt Block",
+  "d4nny.configuration.magicNumberIntroduction": "Magic Number Text",
+  "d4nny.configuration.magicNumber": "Magic Number",
+  "entity.d4nny.d4nny": "D4nny_",
+  "item.d4nny.the_sword": "the sword",
+  "item.d4nny.the_apple": "the apple"
+}
