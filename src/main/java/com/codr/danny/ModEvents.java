@@ -67,11 +67,52 @@ public class ModEvents {
     }
 
     public static void triggerSwordAwakening(ServerPlayer player) {
+        if (BowAwakeningSequence.isActive(player.getUUID())) return;
         if (!player.getData(ModAttachments.EVER_AWAKENED.get())) {
             player.setData(ModAttachments.EVER_AWAKENED.get(), true);
             AwakeningSequence.start(player);
         } else {
             triggerMiniAwakening(player);
+        }
+    }
+
+    public static void triggerBowAwakening(ServerPlayer player) {
+        if (AwakeningSequence.isActive(player.getUUID())) return;
+        if (!player.getData(ModAttachments.BOW_EVER_AWAKENED.get())) {
+            player.setData(ModAttachments.BOW_EVER_AWAKENED.get(), true);
+            BowAwakeningSequence.start(player);
+        } else {
+            triggerBowMiniAwakening(player);
+        }
+    }
+
+    public static void triggerBowMiniAwakening(ServerPlayer player) {
+        BowPowerDrainSequence.cancelAndClearDebuffs(player);
+
+        player.setData(ModAttachments.BOW_AWAKENED.get(), true);
+        player.setData(ModAttachments.BOW_EVER_AWAKENED.get(), true);
+        if (player.level() instanceof ServerLevel level) {
+            BowAwakeningSequence.enchantAllBowsInInventory(level, player);
+            BowAwakeningSequence.equipAwakenedChainmail(level, player);
+            player.clearFire();
+            grantSafeTicks(player.getUUID(), 40);
+
+            LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
+            if (bolt != null) {
+                bolt.moveTo(player.position());
+                bolt.setVisualOnly(true);
+                level.addFreshEntity(bolt);
+            }
+
+            SoundEvent witherSpawn = BuiltInRegistries.SOUND_EVENT.get(
+                    ResourceLocation.fromNamespaceAndPath("minecraft", "entity.wither.spawn"));
+            if (witherSpawn != null) {
+                level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                        witherSpawn, SoundSource.PLAYERS, 1.15F, 1.05F);
+            }
+
+            TheSwordItem.carveSmallCrater(level, player.blockPosition().below(), BowAwakeningSequence.MINI_CRATER_RADIUS);
+            spawnMiniShockwave(level, player, 7.0, 1.3);
         }
     }
 
@@ -192,7 +233,9 @@ public class ModEvents {
     private static void equipArmorPiece(ServerPlayer player, Level level, EquipmentSlot slot, Item item) {
         // Don't delete whatever the player was already wearing (unless replacing awakened armor)
         ItemStack existing = player.getItemBySlot(slot);
-        if (!existing.isEmpty() && !isAwakenedArmorPiece(level, existing)) {
+        if (!existing.isEmpty()
+                && !isAwakenedArmorPiece(level, existing)
+                && !BowAwakeningSequence.isBowAwakenedArmorPiece(level, existing)) {
             if (!player.getInventory().add(existing.copy())) {
                 player.drop(existing.copy(), false);
             }
@@ -285,19 +328,30 @@ public class ModEvents {
     public static void onItemToss(ItemTossEvent event) {
         if (!(event.getPlayer() instanceof ServerPlayer player)) return;
         ItemStack tossed = event.getEntity().getItem();
-        if (!tossed.is(ModItems.THE_SWORD.get())) return;
 
-        // Protect the player from accidentally tossing the sword mid-cutscene
-        if (AwakeningSequence.isActive(player.getUUID())) {
-            if (player.getInventory().add(tossed.copy())) {
-                event.setCanceled(true);
+        if (tossed.is(ModItems.THE_SWORD.get())) {
+            if (AwakeningSequence.isActive(player.getUUID())) {
+                if (player.getInventory().add(tossed.copy())) {
+                    event.setCanceled(true);
+                }
+                return;
+            }
+            if (player.getData(ModAttachments.AWAKENED.get()) && !hasItem(player, ModItems.THE_SWORD.get())) {
+                PowerDrainSequence.start(player);
             }
             return;
         }
 
-        // Only drain if currently awakened and no extra copy of "the sword" remains
-        if (player.getData(ModAttachments.AWAKENED.get()) && !hasItem(player, ModItems.THE_SWORD.get())) {
-            PowerDrainSequence.start(player);
+        if (tossed.is(ModItems.THE_BOW.get())) {
+            if (BowAwakeningSequence.isActive(player.getUUID())) {
+                if (player.getInventory().add(tossed.copy())) {
+                    event.setCanceled(true);
+                }
+                return;
+            }
+            if (player.getData(ModAttachments.BOW_AWAKENED.get()) && !hasItem(player, ModItems.THE_BOW.get())) {
+                BowPowerDrainSequence.start(player);
+            }
         }
     }
 
@@ -306,6 +360,10 @@ public class ModEvents {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         AwakeningSequence.tick(player);
         PowerDrainSequence.tick(player);
+        AwakeningSequence.tick(player);
+        PowerDrainSequence.tick(player);
+        BowAwakeningSequence.tick(player);
+        BowPowerDrainSequence.tick(player);
 
         UUID id = player.getUUID();
 
@@ -321,6 +379,12 @@ public class ModEvents {
                 && !AwakeningSequence.isActive(id)
                 && !hasItem(player, ModItems.THE_SWORD.get())) {
             PowerDrainSequence.start(player);
+        }
+        if (player.isAlive()
+                && player.getData(ModAttachments.BOW_AWAKENED.get())
+                && !BowAwakeningSequence.isActive(id)
+                && !hasItem(player, ModItems.THE_BOW.get())) {
+            BowPowerDrainSequence.start(player);
         }
 
         // Track real position delta per tick (ignores teleports > 5 blocks/tick)
@@ -344,6 +408,13 @@ public class ModEvents {
 
     @SubscribeEvent
     public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+        // In onIncomingDamage (step 1):
+        if (event.getEntity() instanceof ServerPlayer player
+                && (AwakeningSequence.isActive(player.getUUID())
+                || BowAwakeningSequence.isActive(player.getUUID()))) {
+            event.setCanceled(true);
+            return;
+        }
         // 1. Completely invulnerable while the awakening cutscene plays
         if (event.getEntity() instanceof ServerPlayer player
                 && AwakeningSequence.isActive(player.getUUID())) {
@@ -399,6 +470,9 @@ public class ModEvents {
     @SubscribeEvent
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            // In onPlayerRespawn:
+            PowerDrainSequence.clearTracking(player.getUUID());
+            BowPowerDrainSequence.clearTracking(player.getUUID());
             PowerDrainSequence.clearTracking(player.getUUID());
             if (player.getData(ModAttachments.AWAKENED.get())) {
                 applyExtraHearts(player, true);
@@ -409,6 +483,11 @@ public class ModEvents {
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            // In onPlayerLoggedOut:
+            AwakeningSequence.abort(player);
+            PowerDrainSequence.finishImmediately(player);
+            BowAwakeningSequence.abort(player);
+            BowPowerDrainSequence.finishImmediately(player);
             AwakeningSequence.abort(player);
             PowerDrainSequence.finishImmediately(player);
         }

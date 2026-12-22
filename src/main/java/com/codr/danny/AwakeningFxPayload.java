@@ -24,6 +24,9 @@ public record AwakeningFxPayload(int action) implements CustomPacketPayload {
     public static final int ACTION_SHIVER = 8;
     public static final int ACTION_SHIVER_STOP = 9;
     public static final int ACTION_DANNY_SPAWN = 10;
+    public static final int ACTION_BOW_PICKUP = 11;
+    public static final int ACTION_BOW_ARROW_IMPACT = 12;
+    public static final int ACTION_BOW_BOOM = 13;
 
     public static final Type<AwakeningFxPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(D4nny.MODID, "awakening_fx"));

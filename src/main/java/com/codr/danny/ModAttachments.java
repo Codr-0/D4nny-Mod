@@ -54,4 +54,16 @@ public class ModAttachments {
                     .copyOnDeath()
                     .build());
 
+    public static final Supplier<AttachmentType<Boolean>> BOW_AWAKENED =
+            ATTACHMENT_TYPES.register("bow_awakened", () -> AttachmentType.builder(() -> false)
+                    .serialize(Codec.BOOL)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<Boolean>> BOW_EVER_AWAKENED =
+            ATTACHMENT_TYPES.register("bow_ever_awakened", () -> AttachmentType.builder(() -> false)
+                    .serialize(Codec.BOOL)
+                    .copyOnDeath()
+                    .build());
+
 }

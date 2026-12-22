@@ -82,6 +82,25 @@ public class AwakeningClientFx {
                 targetDarkness = Math.max(targetDarkness, 0.78F);
                 dannyDarkTicks = 75; // holds ~3.75s dark before smoothly clearing
             }
+            case AwakeningFxPayload.ACTION_BOW_PICKUP -> {
+                mc.getMusicManager().stopPlaying();
+                mc.getSoundManager().stop(null, SoundSource.MUSIC);
+                targetDarkness = 0.92F;
+                silenceDim = 0.0F;
+                shakeIntensity = Math.max(shakeIntensity, 0.22F);
+                inAscension = false;
+            }
+            case AwakeningFxPayload.ACTION_BOW_ARROW_IMPACT -> {
+                shakeIntensity = Math.max(shakeIntensity, 0.55F);
+                flashAlpha = Math.max(flashAlpha, 0.16F);
+            }
+            case AwakeningFxPayload.ACTION_BOW_BOOM -> {
+                silenceDim = 0.0F;
+                flashAlpha = 1.0F;
+                shakeIntensity = 3.4F;
+                targetDarkness = 0.0F;
+                inAscension = false;
+            }
             case AwakeningFxPayload.ACTION_RESET -> {
                 darkness = 0.0F;
                 targetDarkness = 0.0F;
