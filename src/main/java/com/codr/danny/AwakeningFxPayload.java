@@ -46,8 +46,9 @@ public record AwakeningFxPayload(int action) implements CustomPacketPayload {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         final PayloadRegistrar registrar = event.registrar("1");
-        registrar.playToServer(ModAbilityPayload.TYPE, ModAbilityPayload.STREAM_CODEC, ModAbilityPayload::handle);
+        registrar.playToClient(AwakeningFxPayload.TYPE, AwakeningFxPayload.STREAM_CODEC, AwakeningFxPayload::handle);
         registrar.playToClient(SuperSensePayload.TYPE, SuperSensePayload.STREAM_CODEC, SuperSensePayload::handle);
+        registrar.playToServer(ModAbilityPayload.TYPE, ModAbilityPayload.STREAM_CODEC, ModAbilityPayload::handle);
     }
 
     private static void handle(AwakeningFxPayload payload, IPayloadContext context) {
