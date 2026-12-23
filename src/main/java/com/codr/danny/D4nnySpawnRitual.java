@@ -22,11 +22,9 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
-import net.minecraft.world.entity.ai.attributes.AttributeInstance;
-import net.minecraft.world.entity.ai.attributes.AttributeModifier;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -42,7 +40,7 @@ public class D4nnySpawnRitual {
 
     public static final String PROGRESSION_SPAWN_TAG = "d4nny_progression_spawn";
     public static final String FORCED_RETURN_TAG = "d4nny_forced_return";
-    private static final String RITUAL_DONE_TAG = "d4nny_ritual_done";
+    public static final String RITUAL_DONE_TAG = "d4nny_ritual_done";
 
     private static final int SPEAK_DELAY_TICKS = 40;        // 2.0s after lightning
     private static final int FIGHT_PROMPT_DELAY_TICKS = 90; // 2.5s stare after first line
@@ -55,7 +53,9 @@ public class D4nnySpawnRitual {
     private static final double SHOCKWAVE_PUSH = 1.45;
 
     private static final String PROGRESSION_LINE =
-            "seriously? netherite and a mace? what happened to this game";
+            "seriously? a shield and a mace? what happened to this game";
+    private static final String BOW_SCALED_PROGRESSION_LINE =
+            "I know what you did to my brother, I will not hold back on you...";
     private static final String[] CASUAL_LINES = {
             "stop pulling me back in here.",
             "what version even is this.",
@@ -82,11 +82,6 @@ public class D4nnySpawnRitual {
     };
     private static final String HIT_RUSHED_YES_LINE = "couldn't even wait a second. alright.";
     private static final String HIT_FORCED_RETURN_LINE = "oh you're eager. alright, 10 days are up anyway.";
-    private static final String[] HIT_INTRO_INTERRUPT_LINES = {
-            "didn't even let me finish. alright.",
-            "not even gonna let me talk? fine.",
-            "jumping me on spawn? bet."
-    };
     private static final String[] HIT_IDLE_SUMMON_LINES = {
             "alright, guess we're doing this now.",
             "oh so you actually want to fight. bet.",
@@ -106,7 +101,6 @@ public class D4nnySpawnRitual {
     private static int hitFightPromptIndex = 0;
     private static int hitAfterMercyIndex = 0;
     private static int hitAfterNoEarlyIndex = 0;
-    private static int hitIntroInterruptIndex = 0;
     private static int hitIdleSummonIndex = 0;
     private static final List<PendingRitual> PENDING = new ArrayList<>();
     private static final Map<UUID, StareSession> STARE_SESSIONS = new HashMap<>();
@@ -162,12 +156,17 @@ public class D4nnySpawnRitual {
     }
 
     @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        PENDING.clear();
+        STARE_SESSIONS.clear();
+        PENDING_REPLIES.clear();
+    }
+
+    @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         if (!(event.getEntity() instanceof D4nnyEntity danny)) return;
 
-        // Don't replay the entrance when reloading chunks from disk
-        // Don't replay the entrance when reloading chunks from disk
         if (event.loadedFromDisk()) {
             if (danny.isAlive()) {
                 FakePlayerTabPresence.join(level, FakePlayerTabPresence.DANNY, false);
@@ -182,6 +181,8 @@ public class D4nnySpawnRitual {
         if (progression || forcedReturn) {
             danny.setPersistenceRequired();
         }
+        // Task 1.4: fake-hit protected throughout the entire entrance phase
+        BossCombatCore.setEntranceProtected(danny, true);
         PENDING.add(new PendingRitual(level.dimension(), danny.getUUID(), danny.position(),
                 progression, forcedReturn));
     }
@@ -198,7 +199,6 @@ public class D4nnySpawnRitual {
 
         player.setData(ModAttachments.AWAITING_FIGHT_REPLY.get(), false);
 
-        // If they refused, schedule the forced return 10 Minecraft days from now immediately
         if (!choice) {
             long dueTime = level.getDayTime() + TEN_MINECRAFT_DAYS_TICKS;
             player.setData(ModAttachments.FIGHT_DUE_DAY_TIME.get(), dueTime);
@@ -224,25 +224,36 @@ public class D4nnySpawnRitual {
     @SubscribeEvent
     public static void onLivingDamagePost(LivingDamageEvent.Post event) {
         if (!(event.getEntity() instanceof D4nnyEntity danny)) return;
-        if (!danny.isAlive() || event.getNewDamage() <= 0.0F) return;
+        if (!danny.isAlive()) return;
         if (!(danny.level() instanceof ServerLevel level)) return;
         if (!(event.getSource().getEntity() instanceof ServerPlayer attacker)) return;
         if (!attacker.isAlive() || attacker.isSpectator()) return;
-        if (D4nnyPhase1AI.isInFight(danny)) return;
+        if (D4nnyCombatCore.isInFight(danny)) return;
+        if (D4nnyFinale.isFinaleActor(danny)) return;
+
+        // Ignore provocation during his opening entrance monologue so fake hits play cleanly without skipping it
+        if (isInPendingIntro(level, danny.getUUID())) return;
 
         triggerHitProvocation(level, danny, attacker);
+    }
+
+    private static boolean isInPendingIntro(ServerLevel level, UUID dannyId) {
+        for (PendingRitual r : PENDING) {
+            if (r.dimension.equals(level.dimension()) && r.entityId.equals(dannyId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void triggerHitProvocation(ServerLevel level, D4nnyEntity danny, ServerPlayer attacker) {
         UUID dannyId = danny.getUUID();
 
-        boolean interruptedIntro = false;
         boolean interruptedForcedReturn = false;
         Iterator<PendingRitual> pendingIt = PENDING.iterator();
         while (pendingIt.hasNext()) {
             PendingRitual r = pendingIt.next();
             if (r.dimension.equals(level.dimension()) && r.entityId.equals(dannyId)) {
-                interruptedIntro = true;
                 if (r.forcedReturn) {
                     interruptedForcedReturn = true;
                 }
@@ -265,7 +276,6 @@ public class D4nnySpawnRitual {
             }
         }
 
-        // Handles the case where the world reloaded after "fight?" (clearing STARE_SESSIONS in memory)
         if (!wasAwaitingFightReply
                 && !STARE_SESSIONS.containsKey(attacker.getUUID())
                 && attacker.getData(ModAttachments.AWAITING_FIGHT_REPLY.get())) {
@@ -308,8 +318,6 @@ public class D4nnySpawnRitual {
             line = HIT_FIGHT_PROMPT_LINES[hitFightPromptIndex++ % HIT_FIGHT_PROMPT_LINES.length];
         } else if (interruptedForcedReturn) {
             line = HIT_FORCED_RETURN_LINE;
-        } else if (interruptedIntro) {
-            line = HIT_INTRO_INTERRUPT_LINES[hitIntroInterruptIndex++ % HIT_INTRO_INTERRUPT_LINES.length];
         } else {
             line = HIT_IDLE_SUMMON_LINES[hitIdleSummonIndex++ % HIT_IDLE_SUMMON_LINES.length];
         }
@@ -361,12 +369,15 @@ public class D4nnySpawnRitual {
             }
 
             if (r.ticks == SPEAK_DELAY_TICKS) {
-                sayLine(level, r.lastPos, pickIntroLine(r.progressionSpawn, r.forcedReturn));
+                sayLine(level, r.lastPos, pickIntroLine(danny, r.progressionSpawn, r.forcedReturn));
 
                 if (!r.progressionSpawn) {
                     if (r.forcedReturn && danny != null) {
                         ServerPlayer target = findNearestPlayer(level, r.lastPos, FX_RADIUS);
                         beginFight(level, danny, target);
+                    } else if (danny != null) {
+                        // Casual non-progression summon finished its entrance line
+                        BossCombatCore.setEntranceProtected(danny, false);
                     }
                     it.remove();
                     continue;
@@ -468,11 +479,13 @@ public class D4nnySpawnRitual {
 
     private static void beginFight(ServerLevel level, D4nnyEntity danny, ServerPlayer target) {
         if (target != null && target.isAlive()) {
-            D4nnyPhase1AI.startFight(level, danny, target);
+            // D4nnyCombatCore keeps fake-hit protection active during EQUIPPING and clears it on NEUTRAL_PACE
+            D4nnyCombatCore.startFight(level, danny, target);
         }
     }
 
     private static void vanishDanny(ServerLevel level, D4nnyEntity danny) {
+        BossCombatCore.setEntranceProtected(danny, false);
         Vec3 pos = danny.position();
         SoundEvent teleport = BuiltInRegistries.SOUND_EVENT.get(
                 ResourceLocation.fromNamespaceAndPath("minecraft", "entity.enderman.teleport"));
@@ -489,9 +502,11 @@ public class D4nnySpawnRitual {
         danny.discard();
     }
 
-    private static String pickIntroLine(boolean progressionSpawn, boolean forcedReturn) {
+    private static String pickIntroLine(D4nnyEntity danny, boolean progressionSpawn, boolean forcedReturn) {
         if (forcedReturn) return FORCED_RETURN_LINE;
-        if (progressionSpawn) return PROGRESSION_LINE;
+        if (progressionSpawn) {
+            return BossSummonRituals.isDannyBowScaled(danny) ? BOW_SCALED_PROGRESSION_LINE : PROGRESSION_LINE;
+        }
         String line = CASUAL_LINES[casualLineIndex % CASUAL_LINES.length];
         casualLineIndex++;
         return line;
@@ -517,13 +532,11 @@ public class D4nnySpawnRitual {
     private static ServerPlayer runImpact(ServerLevel level, D4nnyEntity danny) {
         Vec3 pos = danny.position();
 
-        // Turn D4nny_ to stare directly at the nearest player
         ServerPlayer nearest = findNearestPlayer(level, pos, 48.0);
         if (nearest != null) {
             lookAt(danny, nearest);
         }
 
-        // Visual-only lightning strike directly onto him (plays vanilla thunder automatically)
         LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
         if (bolt != null) {
             bolt.moveTo(pos);
@@ -532,7 +545,6 @@ public class D4nnySpawnRitual {
             FakePlayerTabPresence.join(level, FakePlayerTabPresence.DANNY);
         }
 
-        // End portal spawn sound + brief rift particles (no real portal block to avoid accidental teleport)
         SoundEvent portalSpawn = BuiltInRegistries.SOUND_EVENT.get(
                 ResourceLocation.fromNamespaceAndPath("minecraft", "block.end_portal.spawn"));
         if (portalSpawn != null) {
@@ -545,11 +557,9 @@ public class D4nnySpawnRitual {
         level.sendParticles(ParticleTypes.LARGE_SMOKE,
                 pos.x, pos.y + 0.2, pos.z, 18, 0.8, 0.2, 0.8, 0.05);
 
-        // Client flash, small camera shake, and temporary dark sky
         PacketDistributor.sendToPlayersNear(level, null, pos.x, pos.y, pos.z, FX_RADIUS,
                 new AwakeningFxPayload(AwakeningFxPayload.ACTION_DANNY_SPAWN));
 
-        // Shockwave pushes mobs & players outward with zero block destruction
         spawnShockwave(level, danny, SHOCKWAVE_RADIUS, SHOCKWAVE_PUSH);
         return nearest;
     }

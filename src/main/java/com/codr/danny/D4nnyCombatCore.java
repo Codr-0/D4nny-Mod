@@ -1,20 +1,14 @@
 package com.codr.danny;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
@@ -28,12 +22,9 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
@@ -43,9 +34,7 @@ import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -70,35 +59,17 @@ public class D4nnyCombatCore {
     static final double REACH_ATTACK_DASH = 3.15;
 
     // Head-only look tuning (degrees per tick)
-    static final float HEAD_TURN_FAST = 34.0F;
-    static final float HEAD_TURN_NORMAL = 24.0F;
-    static final float PITCH_TURN_SPEED = 18.0F;
-    static final float MAX_HEAD_TWIST_DEG = 68.0F;
-    static final float BODY_FOLLOW_SPEED = 6.5F;
-    static final float BODY_RUN_TURN_SPEED = 12.0F;
+    static final float HEAD_TURN_FAST = BossCombatCore.HEAD_TURN_FAST;
+    static final float HEAD_TURN_NORMAL = BossCombatCore.HEAD_TURN_NORMAL;
+    static final float PITCH_TURN_SPEED = BossCombatCore.PITCH_TURN_SPEED;
+    static final float MAX_HEAD_TWIST_DEG = BossCombatCore.MAX_HEAD_TWIST_DEG;
+    static final float BODY_FOLLOW_SPEED = BossCombatCore.BODY_FOLLOW_SPEED;
+    static final float BODY_RUN_TURN_SPEED = BossCombatCore.BODY_RUN_TURN_SPEED;
 
     // Water exit tuning
     static final int WATER_EXIT_ENTER_TICKS = 3;
-    static final double WATER_SWIM_SPEED = 0.25;
+    static final double WATER_SWIM_SPEED = BossCombatCore.DEFAULT_WATER_SWIM_SPEED;
     static final int SHORE_SCAN_RADIUS = 12;
-
-    // Utility kit tuning (MLG water bucket, cobweb clear, pickaxe/axe break-out)
-    static final float MLG_TRIGGER_FALL_DIST = 4.0F;
-    static final double MLG_AIM_RANGE = 8.5;
-    static final int MLG_PICKUP_DELAY_TICKS = 5;
-    static final int MLG_POST_PICKUP_TICKS = 2;
-    static final int MLG_COOLDOWN_TICKS = 14;
-
-    static final int COBWEB_REACT_TICKS = 3;
-    static final int COBWEB_WATER_HOLD_TICKS = 6;
-    static final int COBWEB_COOLDOWN_TICKS = 12;
-
-    static final int ENCLOSED_STUCK_TICKS = 12;
-    static final int WALL_STUCK_TICKS = 28;
-    static final int BREAK_MIN_TICKS = 6;
-    static final int BREAK_MAX_TICKS = 65;        // keeps obsidian heavy without stalling ~9.5s
-    static final int BREAK_MAX_BLOCKS_BURST = 4;
-    static final int BREAK_OUT_COOLDOWN_TICKS = 30;
 
     // Mid-fight chat tuning
     static final double FX_RADIUS = 64.0;
@@ -107,6 +78,13 @@ public class D4nnyCombatCore {
     static final int CHAT_COOLDOWN_MIN_TICKS = 240; // 12s
     static final int CHAT_COOLDOWN_VAR_TICKS = 160; // +0..8s
     static final int CHAT_POST_SEND_TICKS = 12;
+
+    static final BossCombatCore.BossProfile DANNY_PROFILE =
+            BossCombatCore.BossProfile.forDanny(mob -> {
+                if (mob instanceof D4nnyEntity d) {
+                    ensureSwordInHand(d);
+                }
+            });
 
     private static final Map<UUID, CombatSession> SESSIONS = new HashMap<>();
 
@@ -128,6 +106,7 @@ public class D4nnyCombatCore {
         MLG_WATER,
         CLEAR_COBWEB,
         BREAK_OUT,
+        BRIDGE_PILLAR,
         PHASE2_TRANSITION,
         MACE_LEAP_WINDUP,
         MACE_LEAP_AIR,
@@ -143,6 +122,7 @@ public class D4nnyCombatCore {
         final ResourceKey<Level> dimension;
         final UUID dannyId;
         final UUID targetId;
+        final BossCombatCore.UtilitySession utility = new BossCombatCore.UtilitySession();
 
         State state = State.EQUIPPING;
         State postWaterState = State.NEUTRAL_PACE;
@@ -183,31 +163,6 @@ public class D4nnyCombatCore {
         int dryTicks = 0;
         int shoreSearchCooldown = 0;
         BlockPos shoreTarget = null;
-
-        // Utility kit state (MLG bucket, cobweb bucket, pickaxe/axe break-out)
-        BlockPos tempWaterPos = null;
-        int mlgCooldown = 0;
-        boolean mlgPlaced = false;
-        boolean mlgPickedUp = false;
-        int mlgPickupTicks = 0;
-        int mlgWaitGroundTicks = 0;
-
-        int cobwebCooldown = 0;
-        boolean cobwebWaterPlaced = false;
-        boolean cobwebPickupDone = false;
-        int cobwebTimerTicks = 0;
-
-        int breakOutCooldown = 0;
-        boolean hasLastStuckPos = false;
-        Vec3 lastStuckPos = Vec3.ZERO;
-        int stuckTicks = 0;
-        BlockPos breakingPos = null;
-        ItemStack breakingTool = ItemStack.EMPTY;
-        int breakProgress = 0;
-        int breakDuration = 12;
-        int blocksBrokenThisBurst = 0;
-        int hitsTakenWhileBreaking = 0;
-        Vec3 breakExitDir = new Vec3(0.0, 0.0, 1.0);
 
         // Mid-fight typing state
         int chatCooldown = 140;
@@ -289,6 +244,7 @@ public class D4nnyCombatCore {
 
         CombatSession session = new CombatSession(level.dimension(), danny.getUUID(), target.getUUID(), gapples);
         session.phase = savedPhase;
+        session.utility.phase = savedPhase;
         session.strafeDir = level.random.nextBoolean() ? 1 : -1;
         session.weaveSeed = level.random.nextInt(1000);
         session.lastTargetPos = target.position();
@@ -297,6 +253,10 @@ public class D4nnyCombatCore {
         if (savedPhase >= 2) {
             D4nnyPhase2AI.onFightResumed(danny, session);
         }
+
+        // Keep fake-hit protection on throughout EQUIPPING until he enters NEUTRAL_PACE
+        BossCombatCore.setEntranceProtected(danny, true);
+        BossCombatCore.register(danny, DANNY_PROFILE, session.utility);
 
         session.enter(State.EQUIPPING);
         SESSIONS.put(danny.getUUID(), session);
@@ -331,6 +291,7 @@ public class D4nnyCombatCore {
     }
 
     public static void resetForPhase2(D4nnyEntity danny) {
+        BossCombatCore.setEntranceProtected(danny, false);
         CombatSession s = SESSIONS.get(danny.getUUID());
         if (s != null) {
             if (s.phase >= 2) return;
@@ -353,6 +314,8 @@ public class D4nnyCombatCore {
     }
 
     public static void stopFight(D4nnyEntity danny) {
+        BossCombatCore.setEntranceProtected(danny, false);
+        BossCombatCore.unregister(danny.getUUID());
         CombatSession s = SESSIONS.remove(danny.getUUID());
         if (s != null && danny.level() instanceof ServerLevel level) {
             cleanupUtilityState(level, danny, s);
@@ -392,7 +355,8 @@ public class D4nnyCombatCore {
         CombatSession session = SESSIONS.get(danny.getUUID());
         if (session == null) return;
 
-        // Completely invulnerable (no hit flash, knockback, or armor loss) during the Phase 2 monologue
+        // Completely invulnerable (no hit flash, knockback, or armor loss) during Phase 2 monologue only.
+        // EQUIPPING / entrance uses fake-hit protection in LivingDamageEvent.Pre instead.
         if (session.state == State.PHASE2_TRANSITION
                 && !event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             event.setCanceled(true);
@@ -402,13 +366,22 @@ public class D4nnyCombatCore {
     @SubscribeEvent
     public static void onLivingDamagePre(LivingDamageEvent.Pre event) {
         if (!(event.getEntity() instanceof D4nnyEntity danny)) return;
-        CombatSession session = SESSIONS.get(danny.getUUID());
-        if (session == null || event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
+        if (event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
 
-        if (session.state == State.PHASE2_TRANSITION) {
+        CombatSession session = SESSIONS.get(danny.getUUID());
+        if (session != null && (session.state == State.PHASE2_TRANSITION || session.state == State.EQUIPPING)) {
             event.setNewDamage(0.0F);
+            if (session.state == State.EQUIPPING) {
+                danny.clearFire();
+            }
             return;
         }
+        if (BossCombatCore.isEntranceProtected(danny)) {
+            event.setNewDamage(0.0F);
+            danny.clearFire();
+            return;
+        }
+        if (session == null) return;
 
         // Intercept lethal damage in Phase 1 only — Phase 2 dies normally to trigger D4nnyFinale
         if (session.phase == 1 && danny.level() instanceof ServerLevel level) {
@@ -430,32 +403,24 @@ public class D4nnyCombatCore {
         if (session.state == State.MACE_LEAP_AIR
                 || session.state == State.MACE_SLAM_RECOVERY
                 || session.state == State.PHASE2_TRANSITION
+                || session.state == State.EQUIPPING
+                || BossCombatCore.isEntranceProtected(danny)
                 || session.fallImmuneTicks > 0) {
             event.setDistance(0.0F);
             event.setCanceled(true);
             return;
         }
 
-        // Tick-accurate MLG backup: LivingFallEvent runs before LevelTickEvent.Post,
-        // so catch fast drops right here as long as the dimension supports water.
-        if (danny.level() instanceof ServerLevel level
-                && !level.dimensionType().ultraWarm()
-                && session.state != State.EQUIPPING
-                && !danny.isInWater()) {
-            if (session.state == State.MLG_WATER) {
-                if (!session.mlgPlaced) {
-                    tryPlaceMlgWater(level, danny, session);
+        if (danny.level() instanceof ServerLevel level) {
+            boolean preferRetreat = session.state == State.EATING_GAP || session.state == State.RETREAT_TO_GAP;
+            if (BossCombatCore.tryHandleFall(level, danny, DANNY_PROFILE, session.utility,
+                    event.getDistance(), preferRetreat)) {
+                if (!isUtilityState(session.state)) {
+                    session.postUtilityState = preferRetreat ? State.RETREAT_TO_GAP : State.COMBO_ATTACK;
                 }
-                if (session.mlgPlaced) {
-                    event.setDistance(0.0F);
-                    event.setCanceled(true);
-                }
-            } else if (event.getDistance() >= MLG_TRIGGER_FALL_DIST && session.mlgCooldown <= 0) {
-                startMlgWater(danny, session);
-                if (tryPlaceMlgWater(level, danny, session)) {
-                    event.setDistance(0.0F);
-                    event.setCanceled(true);
-                }
+                syncStateFromUtility(session);
+                event.setDistance(0.0F);
+                event.setCanceled(true);
             }
         }
     }
@@ -473,7 +438,9 @@ public class D4nnyCombatCore {
         } else if (session.state == State.TYPING_CHAT) {
             session.hitsTakenWhileTyping++;
         } else if (session.state == State.BREAK_OUT) {
-            session.hitsTakenWhileBreaking++;
+            session.utility.hitsTakenWhileBreaking++;
+        } else if (session.state == State.BRIDGE_PILLAR) {
+            session.utility.hitsTakenWhileBridging++;
         } else if (session.state == State.NEUTRAL_PACE && session.stateTicks > 6) {
             session.enter(State.COMBO_ATTACK);
         }
@@ -495,6 +462,8 @@ public class D4nnyCombatCore {
 
             if (!danny.isAlive()) {
                 cleanupUtilityState(level, danny, session);
+                BossCombatCore.setEntranceProtected(danny, false);
+                BossCombatCore.unregister(danny.getUUID());
                 if (!D4nnyFinale.isPendingRespawn(danny.getUUID())
                         && !hasOtherLivingDanny(level, danny.getUUID())) {
                     FakePlayerTabPresence.leave(level, FakePlayerTabPresence.DANNY, false);
@@ -506,6 +475,8 @@ public class D4nnyCombatCore {
             ServerPlayer target = level.getServer().getPlayerList().getPlayer(session.targetId);
             if (target == null || !target.isAlive() || target.isSpectator() || target.level() != level) {
                 cleanupUtilityState(level, danny, session);
+                BossCombatCore.setEntranceProtected(danny, false);
+                BossCombatCore.unregister(danny.getUUID());
                 danny.stopUsingItem();
                 danny.setSprinting(false);
                 danny.setSwimming(false);
@@ -545,9 +516,9 @@ public class D4nnyCombatCore {
         if (s.shoreSearchCooldown > 0) s.shoreSearchCooldown--;
         if (s.maceCooldown > 0) s.maceCooldown--;
         if (s.fallImmuneTicks > 0) s.fallImmuneTicks--;
-        if (s.mlgCooldown > 0) s.mlgCooldown--;
-        if (s.cobwebCooldown > 0) s.cobwebCooldown--;
-        if (s.breakOutCooldown > 0) s.breakOutCooldown--;
+
+        s.utility.phase = s.phase;
+        s.utility.tickCooldowns();
 
         updateTargetVelocity(s, target);
 
@@ -561,24 +532,23 @@ public class D4nnyCombatCore {
                 || s.state == State.MACE_LEAP_AIR
                 || s.state == State.MACE_SLAM_RECOVERY;
 
-        // 1. Water Bucket MLG interrupt on real falls
-        if (!inProtectedState && s.state != State.MLG_WATER && s.mlgCooldown <= 0
-                && shouldStartMlgWater(level, danny, s)) {
-            cleanupUtilityState(level, danny, s);
-            startMlgWater(danny, s);
-        }
+        // Shared utility interrupts (MLG water, cobweb clear, bridge/pillar, fixed-time break-out)
+        boolean allowMlg = !inProtectedState && s.fallImmuneTicks <= 0;
+        boolean allowCobweb = !inProtectedState && s.state != State.EXITING_WATER;
+        boolean allowTerrain = s.state == State.NEUTRAL_PACE
+                || s.state == State.COMBO_ATTACK
+                || s.state == State.RETREAT_TO_GAP;
+        s.utility.preferRetreat = s.state == State.EATING_GAP || s.state == State.RETREAT_TO_GAP;
 
-        // 2. Water Bucket Cobweb-clear interrupt
-        if (!inProtectedState && s.state != State.MLG_WATER && s.state != State.CLEAR_COBWEB
-                && s.state != State.EXITING_WATER && s.cobwebCooldown <= 0) {
-            BlockPos webPos = findCobwebInHitbox(level, danny);
-            if (webPos != null) {
-                cleanupUtilityState(level, danny, s);
-                startClearCobweb(danny, s, webPos);
+        if (BossCombatCore.tryInterrupt(level, danny, target, DANNY_PROFILE, s.utility,
+                allowMlg, allowCobweb, allowTerrain)) {
+            if (!isUtilityState(s.state)) {
+                s.postUtilityState = s.utility.preferRetreat ? State.RETREAT_TO_GAP : State.COMBO_ATTACK;
             }
+            syncStateFromUtility(s);
         }
 
-        // 3. Real water physics: Dolphin's Grace swimming instead of walking on water
+        // Real water physics: Dolphin's Grace swimming instead of walking on water
         boolean inWater = danny.isInWater();
         if (inWater) {
             s.waterTicks++;
@@ -595,26 +565,15 @@ public class D4nnyCombatCore {
 
             if (s.waterTicks >= WATER_EXIT_ENTER_TICKS
                     && !inProtectedState
+                    && !isUtilityState(s.state)
                     && s.state != State.EXITING_WATER
                     && s.state != State.ESCAPE_DASH
-                    && s.state != State.ATTACK_DASH
-                    && s.state != State.MLG_WATER
-                    && s.state != State.CLEAR_COBWEB
-                    && s.state != State.BREAK_OUT) {
+                    && s.state != State.ATTACK_DASH) {
                 enterExitingWater(danny, s);
             }
         } else if (s.state != State.EXITING_WATER) {
             s.waterTicks = 0;
             danny.setSwimming(false);
-        }
-
-        // 4. Pickaxe / Axe Break-Out detector when genuinely stuck or boxed in
-        if (s.state == State.NEUTRAL_PACE || s.state == State.COMBO_ATTACK || s.state == State.RETREAT_TO_GAP) {
-            if (s.breakOutCooldown <= 0 && checkEnclosedOrStuck(level, danny, target, s)) {
-                startBreakOut(level, danny, target, s);
-            }
-        } else {
-            resetStuckTracking(s);
         }
 
         switch (s.state) {
@@ -637,9 +596,14 @@ public class D4nnyCombatCore {
             case ATTACK_DASH -> tickAttackDash(level, danny, target, s);
             case EXITING_WATER -> tickExitingWater(level, danny, target, s);
             case TYPING_CHAT -> tickTypingChat(level, danny, target, s);
-            case MLG_WATER -> tickMlgWater(level, danny, target, s);
-            case CLEAR_COBWEB -> tickClearCobweb(level, danny, target, s);
-            case BREAK_OUT -> tickBreakOut(level, danny, target, s);
+            case MLG_WATER, CLEAR_COBWEB, BREAK_OUT, BRIDGE_PILLAR -> {
+                boolean done = BossCombatCore.tickActive(level, danny, target, DANNY_PROFILE, s.utility);
+                if (done) {
+                    resumeAfterUtility(level, danny, target, s);
+                } else {
+                    syncStateFromUtility(s);
+                }
+            }
             case PHASE2_TRANSITION -> D4nnyPhase2AI.tickTransition(level, danny, target, s);
             case MACE_LEAP_WINDUP -> D4nnyPhase2AI.tickMaceLeapWindup(level, danny, target, s);
             case MACE_LEAP_AIR -> D4nnyPhase2AI.tickMaceLeapAir(level, danny, target, s);
@@ -647,6 +611,26 @@ public class D4nnyCombatCore {
         }
 
         s.stateTicks++;
+    }
+
+    private static boolean isUtilityState(State state) {
+        return state == State.MLG_WATER
+                || state == State.CLEAR_COBWEB
+                || state == State.BREAK_OUT
+                || state == State.BRIDGE_PILLAR;
+    }
+
+    private static void syncStateFromUtility(CombatSession s) {
+        State mapped = switch (s.utility.mode) {
+            case MLG_WATER -> State.MLG_WATER;
+            case CLEAR_COBWEB -> State.CLEAR_COBWEB;
+            case BREAK_OUT -> State.BREAK_OUT;
+            case BRIDGE_PILLAR -> State.BRIDGE_PILLAR;
+            case NONE -> s.state;
+        };
+        if (s.state != mapped) {
+            s.enter(mapped);
+        }
     }
 
     // ===== Phase Dispatch Helpers =====
@@ -663,7 +647,6 @@ public class D4nnyCombatCore {
 
     private static void resumeAfterUtility(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
         ensureSwordInHand(danny);
-        resetStuckTracking(s);
         float hpFrac = danny.getHealth() / danny.getMaxHealth();
         if (s.postUtilityState == State.RETREAT_TO_GAP || (hpFrac <= LOW_HP_FRACTION && s.gapplesLeft > 0)) {
             enterRetreatToGap(level, danny, s, false);
@@ -675,560 +658,7 @@ public class D4nnyCombatCore {
     }
 
     static void cleanupUtilityState(ServerLevel level, D4nnyEntity danny, CombatSession s) {
-        if (s.breakingPos != null) {
-            level.destroyBlockProgress(danny.getId(), s.breakingPos, -1);
-            s.breakingPos = null;
-        }
-        if (s.tempWaterPos != null) {
-            BlockState ws = level.getBlockState(s.tempWaterPos);
-            if (ws.is(Blocks.WATER) && ws.getFluidState().isSource()) {
-                level.setBlock(s.tempWaterPos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-            }
-            s.tempWaterPos = null;
-        }
-        s.mlgPlaced = false;
-        s.mlgPickedUp = false;
-        s.mlgPickupTicks = 0;
-        s.mlgWaitGroundTicks = 0;
-        s.cobwebWaterPlaced = false;
-        s.cobwebPickupDone = false;
-        s.cobwebTimerTicks = 0;
-        s.breakProgress = 0;
-        s.blocksBrokenThisBurst = 0;
-        s.hitsTakenWhileBreaking = 0;
-        s.breakingTool = ItemStack.EMPTY;
-        resetStuckTracking(s);
-    }
-
-    // ===== Utility 1: Water Bucket MLG =====
-
-    private static boolean shouldStartMlgWater(ServerLevel level, D4nnyEntity danny, CombatSession s) {
-        if (level.dimensionType().ultraWarm()) return false;
-        if (danny.onGround() || danny.isInWater() || danny.isInLava() || s.fallImmuneTicks > 0) return false;
-        if (danny.fallDistance < MLG_TRIGGER_FALL_DIST || danny.getDeltaMovement().y > -0.15) return false;
-        double groundDist = getDistanceToGround(level, danny, (int) Math.ceil(MLG_AIM_RANGE) + 2);
-        return groundDist >= 0.0 && groundDist <= MLG_AIM_RANGE;
-    }
-
-    private static void startMlgWater(D4nnyEntity danny, CombatSession s) {
-        s.postUtilityState = (s.state == State.EATING_GAP || s.state == State.RETREAT_TO_GAP)
-                ? State.RETREAT_TO_GAP
-                : State.COMBO_ATTACK;
-        danny.stopUsingItem();
-        danny.setSprinting(false);
-        danny.setShiftKeyDown(false);
-        equipIfDifferent(danny, EquipmentSlot.MAINHAND, new ItemStack(Items.WATER_BUCKET));
-        s.tempWaterPos = null;
-        s.mlgPlaced = false;
-        s.mlgPickedUp = false;
-        s.mlgPickupTicks = 0;
-        s.mlgWaitGroundTicks = 0;
-        s.enter(State.MLG_WATER);
-    }
-
-    private static void tickMlgWater(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
-        danny.setSprinting(false);
-
-        if (!s.mlgPlaced) {
-            // Aim straight down like a player lining up a clutch bucket
-            danny.setXRot(stepAngle(danny.getXRot(), 88.0F, 36.0F));
-            equipIfDifferent(danny, EquipmentSlot.MAINHAND, new ItemStack(Items.WATER_BUCKET));
-
-            double groundDist = getDistanceToGround(level, danny, 12);
-            double placeThreshold = Math.max(2.4, Math.abs(danny.getDeltaMovement().y) * 2.2);
-
-            if (groundDist < 0.0 && danny.isInWater()) {
-                // Already fell into existing water — abort cleanly
-                s.mlgCooldown = MLG_COOLDOWN_TICKS;
-                resumeAfterUtility(level, danny, target, s);
-                return;
-            }
-
-            if ((groundDist >= 0.0 && groundDist <= placeThreshold) || danny.onGround()) {
-                tryPlaceMlgWater(level, danny, s);
-            }
-
-            if (!s.mlgPlaced && (danny.onGround() || s.stateTicks > 60)) {
-                s.mlgCooldown = MLG_COOLDOWN_TICKS;
-                resumeAfterUtility(level, danny, target, s);
-            }
-            return;
-        }
-
-        // Phase B: wait briefly in water, scoop it back up, flash water bucket, return to sword
-        if (!s.mlgPickedUp) {
-            if (s.tempWaterPos != null) {
-                lookHeadAtPos(danny, Vec3.atCenterOf(s.tempWaterPos), 45.0F, 36.0F);
-            }
-            s.mlgPickupTicks--;
-            s.mlgWaitGroundTicks++;
-            if (s.mlgPickupTicks <= 0 && (danny.onGround() || s.mlgWaitGroundTicks >= 12)) {
-                pickupTempWater(level, danny, s);
-                s.mlgPickedUp = true;
-                s.mlgPickupTicks = MLG_POST_PICKUP_TICKS;
-            }
-            return;
-        }
-
-        lookHeadAt(danny, target, HEAD_TURN_FAST, PITCH_TURN_SPEED);
-        s.mlgPickupTicks--;
-        if (s.mlgPickupTicks <= 0) {
-            s.mlgCooldown = MLG_COOLDOWN_TICKS;
-            resumeAfterUtility(level, danny, target, s);
-        }
-    }
-
-    private static boolean tryPlaceMlgWater(ServerLevel level, D4nnyEntity danny, CombatSession s) {
-        if (level.dimensionType().ultraWarm()) return false;
-
-        BlockPos waterPos = findMlgWaterSpot(level, danny);
-        if (waterPos == null) return false;
-
-        BlockState existing = level.getBlockState(waterPos);
-        if (existing.is(Blocks.COBWEB)) {
-            level.destroyBlock(waterPos, true, danny);
-        }
-        level.setBlock(waterPos, Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
-        danny.swing(InteractionHand.MAIN_HAND);
-        equipNoDrop(danny, EquipmentSlot.MAINHAND, new ItemStack(Items.BUCKET));
-        playSound(level, Vec3.atCenterOf(waterPos), "item.bucket.empty", SoundSource.HOSTILE, 1.0F, 1.0F);
-        level.sendParticles(ParticleTypes.SPLASH,
-                waterPos.getX() + 0.5, waterPos.getY() + 0.4, waterPos.getZ() + 0.5,
-                12, 0.35, 0.15, 0.35, 0.08);
-
-        danny.resetFallDistance();
-        s.tempWaterPos = waterPos.immutable();
-        s.mlgPlaced = true;
-        s.mlgPickedUp = false;
-        s.mlgPickupTicks = MLG_PICKUP_DELAY_TICKS;
-        s.mlgWaitGroundTicks = 0;
-        return true;
-    }
-
-    private static BlockPos findMlgWaterSpot(ServerLevel level, D4nnyEntity danny) {
-        BlockPos start = BlockPos.containing(danny.getX(), danny.getY() - 0.05, danny.getZ());
-        for (int dy = 0; dy <= 5; dy++) {
-            BlockPos floor = start.below(dy);
-            BlockState fs = level.getBlockState(floor);
-            if (!fs.getCollisionShape(level, floor).isEmpty()) {
-                BlockPos above = floor.above();
-                if (canPlaceTempWater(level, above)) return above;
-                break;
-            }
-        }
-        BlockPos feet = danny.blockPosition();
-        return canPlaceTempWater(level, feet) ? feet : null;
-    }
-
-    /** Returns exact distance to first solid surface below, or -1.0 if landing is already safe / too far. */
-    private static double getDistanceToGround(ServerLevel level, D4nnyEntity danny, int maxDepth) {
-        BlockPos start = BlockPos.containing(danny.getX(), danny.getY() - 0.05, danny.getZ());
-        for (int dy = 0; dy <= maxDepth; dy++) {
-            BlockPos p = start.below(dy);
-            BlockState state = level.getBlockState(p);
-            if (isSafeLandingBlock(state)) {
-                return -1.0;
-            }
-            VoxelShape shape = state.getCollisionShape(level, p);
-            if (!shape.isEmpty()) {
-                double topY = p.getY() + shape.max(Direction.Axis.Y);
-                return Math.max(0.0, danny.getY() - topY);
-            }
-        }
-        return -1.0;
-    }
-
-    private static boolean isSafeLandingBlock(BlockState state) {
-        return state.getFluidState().is(FluidTags.WATER)
-                || state.is(Blocks.SLIME_BLOCK)
-                || state.is(Blocks.HAY_BLOCK)
-                || state.is(Blocks.COBWEB);
-    }
-
-    private static boolean canPlaceTempWater(ServerLevel level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        return state.isAir() || state.is(Blocks.COBWEB) || state.canBeReplaced();
-    }
-
-    private static void pickupTempWater(ServerLevel level, D4nnyEntity danny, CombatSession s) {
-        if (s.tempWaterPos != null) {
-            BlockState ws = level.getBlockState(s.tempWaterPos);
-            if (ws.is(Blocks.WATER) && ws.getFluidState().isSource()) {
-                level.setBlock(s.tempWaterPos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-                playSound(level, Vec3.atCenterOf(s.tempWaterPos), "item.bucket.fill", SoundSource.HOSTILE, 0.95F, 1.0F);
-                danny.swing(InteractionHand.MAIN_HAND);
-            }
-            s.tempWaterPos = null;
-        }
-        equipNoDrop(danny, EquipmentSlot.MAINHAND, new ItemStack(Items.WATER_BUCKET));
-    }
-
-    // ===== Utility 2: Water Bucket Cobweb Clearing =====
-
-    private static BlockPos findCobwebInHitbox(ServerLevel level, D4nnyEntity danny) {
-        AABB bb = danny.getBoundingBox().inflate(0.08, 0.0, 0.08);
-        BlockPos min = BlockPos.containing(bb.minX, bb.minY, bb.minZ);
-        BlockPos max = BlockPos.containing(bb.maxX, bb.maxY, bb.maxZ);
-        for (BlockPos p : BlockPos.betweenClosed(min, max)) {
-            if (level.getBlockState(p).is(Blocks.COBWEB)) {
-                return p.immutable();
-            }
-        }
-        return null;
-    }
-
-    private static void startClearCobweb(D4nnyEntity danny, CombatSession s, BlockPos webPos) {
-        s.postUtilityState = (s.state == State.EATING_GAP || s.state == State.RETREAT_TO_GAP)
-                ? State.RETREAT_TO_GAP
-                : State.COMBO_ATTACK;
-        danny.stopUsingItem();
-        danny.setSprinting(false);
-        danny.setShiftKeyDown(false);
-        danny.getNavigation().stop();
-        s.tempWaterPos = webPos.immutable();
-        s.cobwebWaterPlaced = false;
-        s.cobwebPickupDone = false;
-        s.cobwebTimerTicks = 0;
-
-        boolean ultraWarm = danny.level() instanceof ServerLevel sl && sl.dimensionType().ultraWarm();
-        equipIfDifferent(danny, EquipmentSlot.MAINHAND,
-                ultraWarm ? createSword() : new ItemStack(Items.WATER_BUCKET));
-        s.enter(State.CLEAR_COBWEB);
-    }
-
-    private static void tickClearCobweb(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
-        danny.setSprinting(false);
-
-        if (s.tempWaterPos == null || s.stateTicks > 40) {
-            cleanupUtilityState(level, danny, s);
-            s.cobwebCooldown = COBWEB_COOLDOWN_TICKS;
-            resumeAfterUtility(level, danny, target, s);
-            return;
-        }
-
-        lookHeadAtPos(danny, Vec3.atCenterOf(s.tempWaterPos), 42.0F, 32.0F);
-
-        // Nether fallback: water evaporates, so cut the cobweb with the sword instead
-        if (level.dimensionType().ultraWarm()) {
-            ensureSwordInHand(danny);
-            if (s.stateTicks % 3 == 0) {
-                danny.swing(InteractionHand.MAIN_HAND);
-            }
-            if (s.stateTicks >= 6) {
-                clearCobwebsAround(level, danny, s.tempWaterPos, 0.85);
-                s.tempWaterPos = null;
-                s.cobwebCooldown = COBWEB_COOLDOWN_TICKS;
-                resumeAfterUtility(level, danny, target, s);
-            }
-            return;
-        }
-
-        if (!s.cobwebWaterPlaced) {
-            equipIfDifferent(danny, EquipmentSlot.MAINHAND, new ItemStack(Items.WATER_BUCKET));
-            if (s.stateTicks >= COBWEB_REACT_TICKS) {
-                clearCobwebsAround(level, danny, s.tempWaterPos, 0.95);
-                if (canPlaceTempWater(level, s.tempWaterPos)) {
-                    level.setBlock(s.tempWaterPos, Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
-                }
-                danny.swing(InteractionHand.MAIN_HAND);
-                equipNoDrop(danny, EquipmentSlot.MAINHAND, new ItemStack(Items.BUCKET));
-                playSound(level, Vec3.atCenterOf(s.tempWaterPos), "item.bucket.empty", SoundSource.HOSTILE, 1.0F, 1.05F);
-                level.sendParticles(ParticleTypes.SPLASH,
-                        s.tempWaterPos.getX() + 0.5, s.tempWaterPos.getY() + 0.5, s.tempWaterPos.getZ() + 0.5,
-                        10, 0.35, 0.25, 0.35, 0.08);
-                s.cobwebWaterPlaced = true;
-                s.cobwebTimerTicks = COBWEB_WATER_HOLD_TICKS;
-            }
-            return;
-        }
-
-        if (!s.cobwebPickupDone) {
-            s.cobwebTimerTicks--;
-            if (s.cobwebTimerTicks <= 0) {
-                clearCobwebsAround(level, danny, s.tempWaterPos, 0.65);
-                pickupTempWater(level, danny, s);
-                s.cobwebPickupDone = true;
-                s.cobwebTimerTicks = MLG_POST_PICKUP_TICKS;
-            }
-            return;
-        }
-
-        s.cobwebTimerTicks--;
-        if (s.cobwebTimerTicks <= 0) {
-            s.cobwebCooldown = COBWEB_COOLDOWN_TICKS;
-            resumeAfterUtility(level, danny, target, s);
-        }
-    }
-
-    private static void clearCobwebsAround(ServerLevel level, D4nnyEntity danny, BlockPos center, double radius) {
-        AABB box = new AABB(center).inflate(radius, 0.5, radius);
-        BlockPos min = BlockPos.containing(box.minX, box.minY, box.minZ);
-        BlockPos max = BlockPos.containing(box.maxX, box.maxY, box.maxZ);
-        List<BlockPos> toBreak = new ArrayList<>();
-        for (BlockPos p : BlockPos.betweenClosed(min, max)) {
-            if (level.getBlockState(p).is(Blocks.COBWEB)) {
-                toBreak.add(p.immutable());
-            }
-        }
-        for (BlockPos web : toBreak) {
-            level.destroyBlock(web, true, danny);
-        }
-    }
-
-    // ===== Utility 3: Pickaxe & Axe Break-Out =====
-
-    private static void resetStuckTracking(CombatSession s) {
-        s.stuckTicks = 0;
-        s.hasLastStuckPos = false;
-    }
-
-    private static boolean checkEnclosedOrStuck(ServerLevel level, D4nnyEntity danny, ServerPlayer target,
-                                                CombatSession s) {
-        if (danny.isInWater() || !danny.onGround()) {
-            resetStuckTracking(s);
-            return false;
-        }
-
-        double dist = danny.distanceTo(target);
-        boolean canSee = danny.hasLineOfSight(target);
-        // Never interrupt an active close-range trade just because neither fighter moved sideways
-        if (dist <= 3.8 && canSee) {
-            resetStuckTracking(s);
-            return false;
-        }
-
-        Vec3 cur = danny.position();
-        if (!s.hasLastStuckPos) {
-            s.lastStuckPos = cur;
-            s.hasLastStuckPos = true;
-            s.stuckTicks = 0;
-            return false;
-        }
-
-        double dx = cur.x - s.lastStuckPos.x;
-        double dz = cur.z - s.lastStuckPos.z;
-        if (dx * dx + dz * dz > 0.55 * 0.55) {
-            s.lastStuckPos = cur;
-            s.stuckTicks = 0;
-            return false;
-        }
-
-        s.stuckTicks++;
-        int blockedSides = countBlockedCardinalSides(level, danny);
-        boolean boxed = blockedSides >= 3 && s.stuckTicks >= ENCLOSED_STUCK_TICKS;
-        boolean walled = (!canSee || danny.horizontalCollision) && dist > 2.2 && s.stuckTicks >= WALL_STUCK_TICKS;
-
-        return (boxed || walled) && findBreakTarget(level, danny, target, s) != null;
-    }
-
-    private static int countBlockedCardinalSides(ServerLevel level, D4nnyEntity danny) {
-        BlockPos feet = danny.blockPosition();
-        int count = 0;
-        for (Direction dir : Direction.Plane.HORIZONTAL) {
-            if (isSolidNonFluid(level, feet.relative(dir)) || isSolidNonFluid(level, feet.relative(dir).above())) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    private static void startBreakOut(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
-        s.postUtilityState = s.state == State.RETREAT_TO_GAP ? State.RETREAT_TO_GAP : State.COMBO_ATTACK;
-        Vec3 exitDir = s.state == State.RETREAT_TO_GAP
-                ? flatDir(target.position(), danny.position())
-                : flatDir(danny.position(), target.position());
-        BlockPos first = findBreakTarget(level, danny, target, s);
-        if (first == null) {
-            resetStuckTracking(s);
-            return;
-        }
-
-        danny.stopUsingItem();
-        danny.setSprinting(false);
-        danny.setShiftKeyDown(false);
-        danny.getNavigation().stop();
-        s.breakExitDir = exitDir;
-        s.blocksBrokenThisBurst = 0;
-        s.hitsTakenWhileBreaking = 0;
-        beginMiningBlock(level, danny, s, first);
-        s.enter(State.BREAK_OUT);
-    }
-
-    private static void beginMiningBlock(ServerLevel level, D4nnyEntity danny, CombatSession s, BlockPos pos) {
-        if (s.breakingPos != null) {
-            level.destroyBlockProgress(danny.getId(), s.breakingPos, -1);
-        }
-        BlockState state = level.getBlockState(pos);
-        ItemStack tool = selectBestBreakTool(state);
-        s.breakingPos = pos.immutable();
-        s.breakingTool = tool;
-        s.breakProgress = 0;
-        s.breakDuration = computeBreakDurationTicks(level, s, pos, state, tool);
-        equipIfDifferent(danny, EquipmentSlot.MAINHAND, tool);
-    }
-
-    private static void tickBreakOut(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
-        danny.setSprinting(false);
-
-        // If the player hops inside the trap to fight, abort mining and punish with the sword
-        if (s.hitsTakenWhileBreaking >= 2 && danny.distanceTo(target) <= 3.6 && danny.hasLineOfSight(target)) {
-            if (s.breakingPos != null) {
-                level.destroyBlockProgress(danny.getId(), s.breakingPos, -1);
-                s.breakingPos = null;
-            }
-            s.breakOutCooldown = BREAK_OUT_COOLDOWN_TICKS;
-            ensureSwordInHand(danny);
-            resetStuckTracking(s);
-            s.enter(State.COMBO_ATTACK);
-            return;
-        }
-
-        if (s.blocksBrokenThisBurst >= BREAK_MAX_BLOCKS_BURST || s.stateTicks > 220) {
-            finishBreakOut(level, danny, target, s);
-            return;
-        }
-
-        if (s.breakingPos == null) {
-            BlockPos next = findBreakTarget(level, danny, target, s);
-            if (next == null) {
-                finishBreakOut(level, danny, target, s);
-                return;
-            }
-            beginMiningBlock(level, danny, s, next);
-        }
-
-        BlockState state = level.getBlockState(s.breakingPos);
-        if (!isSolidBreakable(level, s.breakingPos)) {
-            level.destroyBlockProgress(danny.getId(), s.breakingPos, -1);
-            s.breakingPos = null;
-            BlockPos next = findBreakTarget(level, danny, target, s);
-            if (next == null) {
-                finishBreakOut(level, danny, target, s);
-                return;
-            }
-            beginMiningBlock(level, danny, s, next);
-            return;
-        }
-
-        equipIfDifferent(danny, EquipmentSlot.MAINHAND, s.breakingTool);
-        Vec3 blockCenter = Vec3.atCenterOf(s.breakingPos);
-        lookHeadAtPos(danny, blockCenter, HEAD_TURN_FAST, PITCH_TURN_SPEED);
-        turnBodyToward(danny, flatDir(danny.position(), blockCenter), BODY_RUN_TURN_SPEED);
-
-        if (s.breakProgress % 4 == 0) {
-            danny.swing(InteractionHand.MAIN_HAND);
-            level.playSound(null, blockCenter.x, blockCenter.y, blockCenter.z,
-                    state.getSoundType(level, s.breakingPos, danny).getHitSound(),
-                    SoundSource.HOSTILE, 0.75F, 0.9F + level.random.nextFloat() * 0.2F);
-            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state),
-                    blockCenter.x, blockCenter.y, blockCenter.z,
-                    4, 0.35, 0.35, 0.35, 0.08);
-        }
-
-        s.breakProgress++;
-        int stage = Mth.clamp((int) (((float) s.breakProgress / Math.max(1, s.breakDuration)) * 10.0F), 0, 9);
-        level.destroyBlockProgress(danny.getId(), s.breakingPos, stage);
-
-        if (s.breakProgress >= s.breakDuration) {
-            BlockPos broke = s.breakingPos;
-            level.destroyBlockProgress(danny.getId(), broke, -1);
-            level.destroyBlock(broke, true, danny);
-            s.blocksBrokenThisBurst++;
-            s.breakingPos = null;
-
-            // Open the matching feet block right below a head block for a clean 2-tall exit
-            BlockPos below = broke.below();
-            if (broke.getY() == danny.blockPosition().getY() + 1 && isSolidBreakable(level, below)) {
-                beginMiningBlock(level, danny, s, below);
-                return;
-            }
-
-            if (countBlockedCardinalSides(level, danny) >= 3 && s.blocksBrokenThisBurst < BREAK_MAX_BLOCKS_BURST) {
-                BlockPos another = findBreakTarget(level, danny, target, s);
-                if (another != null) {
-                    beginMiningBlock(level, danny, s, another);
-                    return;
-                }
-            }
-
-            finishBreakOut(level, danny, target, s);
-        }
-    }
-
-    private static void finishBreakOut(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
-        if (s.breakingPos != null) {
-            level.destroyBlockProgress(danny.getId(), s.breakingPos, -1);
-            s.breakingPos = null;
-        }
-        s.breakingTool = ItemStack.EMPTY;
-        s.breakOutCooldown = BREAK_OUT_COOLDOWN_TICKS;
-        ensureSwordInHand(danny);
-        steerHorizontal(danny, s.breakExitDir, 0.30);
-        if (danny.onGround() && danny.horizontalCollision) {
-            jumpWithBoost(danny, s.breakExitDir, 0.08);
-        }
-        resumeAfterUtility(level, danny, target, s);
-    }
-
-    private static BlockPos findBreakTarget(ServerLevel level, D4nnyEntity danny, ServerPlayer target, CombatSession s) {
-        Vec3 dir = s.postUtilityState == State.RETREAT_TO_GAP
-                ? flatDir(target.position(), danny.position())
-                : flatDir(danny.position(), target.position());
-
-        Direction primary = Math.abs(dir.x) >= Math.abs(dir.z)
-                ? (dir.x >= 0 ? Direction.EAST : Direction.WEST)
-                : (dir.z >= 0 ? Direction.SOUTH : Direction.NORTH);
-        Direction perp = (primary == Direction.EAST || primary == Direction.WEST)
-                ? (dir.z >= 0 ? Direction.SOUTH : Direction.NORTH)
-                : (dir.x >= 0 ? Direction.EAST : Direction.WEST);
-        Direction[] order = {primary, perp, perp.getOpposite(), primary.getOpposite()};
-
-        BlockPos feet = danny.blockPosition();
-        for (Direction d : order) {
-            BlockPos headBlock = feet.relative(d).above();
-            if (isSolidBreakable(level, headBlock)) return headBlock;
-            BlockPos footBlock = feet.relative(d);
-            if (isSolidBreakable(level, footBlock)) return footBlock;
-        }
-
-        // Last resort: boxed by unbreakable walls with a breakable cap overhead
-        BlockPos ceiling = feet.above(2);
-        return isSolidBreakable(level, ceiling) ? ceiling : null;
-    }
-
-    private static ItemStack selectBestBreakTool(BlockState state) {
-        ItemStack pick = new ItemStack(Items.DIAMOND_PICKAXE);
-        ItemStack axe = new ItemStack(Items.DIAMOND_AXE);
-        if (state.is(BlockTags.MINEABLE_WITH_AXE)) return axe;
-        if (state.is(BlockTags.MINEABLE_WITH_PICKAXE)) return pick;
-        return axe.getDestroySpeed(state) > pick.getDestroySpeed(state) ? axe : pick;
-    }
-
-    private static int computeBreakDurationTicks(ServerLevel level, CombatSession s, BlockPos pos,
-                                                 BlockState state, ItemStack tool) {
-        float hardness = state.getDestroySpeed(level, pos);
-        if (hardness <= 0.0F) return 1;
-        float speed = Math.max(1.0F, tool.getDestroySpeed(state));
-        boolean rightTool = !state.requiresCorrectToolForDrops() || tool.isCorrectToolForDrops(state);
-        float divisor = rightTool ? 30.0F : 100.0F;
-        float dmgPerTick = (speed / hardness) / divisor;
-        int vanillaTicks = Math.max(1, (int) Math.ceil(1.0F / Math.max(0.0001F, dmgPerTick)));
-        float paceScale = s.phase >= 2 ? 0.62F : 0.80F;
-        return Mth.clamp(Math.round(vanillaTicks * paceScale), BREAK_MIN_TICKS, BREAK_MAX_TICKS);
-    }
-
-    private static boolean isSolidNonFluid(ServerLevel level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        return !state.isAir()
-                && !state.is(Blocks.COBWEB)
-                && state.getFluidState().isEmpty()
-                && !state.getCollisionShape(level, pos).isEmpty();
-    }
-
-    private static boolean isSolidBreakable(ServerLevel level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        if (!isSolidNonFluid(level, pos)) return false;
-        return state.getDestroySpeed(level, pos) >= 0.0F;
+        BossCombatCore.cleanup(level, danny, s.utility);
     }
 
     // ===== Shared States =====
@@ -1265,6 +695,8 @@ public class D4nnyCombatCore {
                     }
                 }
                 default -> {
+                    // Entrance/equipping complete — drop fake-hit protection as full battle begins
+                    BossCombatCore.setEntranceProtected(danny, false);
                     enterNeutral(level, s);
                     return;
                 }
@@ -1771,7 +1203,7 @@ public class D4nnyCombatCore {
         }
     }
 
-    // ===== Shared Combat, Movement, Rotation, Audio & Shockwave Helpers =====
+    // ===== Shared Combat, Shockwave & Delegating Helpers =====
 
     static void updateTargetVelocity(CombatSession s, ServerPlayer target) {
         Vec3 cur = target.position();
@@ -1865,20 +1297,11 @@ public class D4nnyCombatCore {
     }
 
     static void steerHorizontal(D4nnyEntity danny, Vec3 dir, double targetSpeed) {
-        if (danny.hurtTime > 4) return;
-        Vec3 cur = danny.getDeltaMovement();
-        double lerp = danny.isInWater() ? 0.24 : (danny.onGround() ? 0.42 : 0.18);
-        double speed = danny.isInWater() ? Math.min(targetSpeed, WATER_SWIM_SPEED) : targetSpeed;
-        double nx = Mth.lerp(lerp, cur.x, dir.x * speed);
-        double nz = Mth.lerp(lerp, cur.z, dir.z * speed);
-        danny.setDeltaMovement(nx, cur.y, nz);
+        BossCombatCore.steerHorizontal(danny, dir, targetSpeed, WATER_SWIM_SPEED);
     }
 
     static void jumpWithBoost(D4nnyEntity danny, Vec3 dir, double extraForward) {
-        if (danny.isInWater()) return;
-        Vec3 cur = danny.getDeltaMovement();
-        danny.setDeltaMovement(cur.x + dir.x * extraForward, 0.42, cur.z + dir.z * extraForward);
-        danny.setOnGround(false);
+        BossCombatCore.jumpWithBoost(danny, dir, extraForward);
     }
 
     static void ensureSwordInHand(D4nnyEntity danny) {
@@ -1888,14 +1311,11 @@ public class D4nnyCombatCore {
     }
 
     static void equipIfDifferent(D4nnyEntity danny, EquipmentSlot slot, ItemStack stack) {
-        if (!danny.getItemBySlot(slot).is(stack.getItem())) {
-            equipNoDrop(danny, slot, stack);
-        }
+        BossCombatCore.equipIfDifferent(danny, slot, stack);
     }
 
     static void equipNoDrop(D4nnyEntity danny, EquipmentSlot slot, ItemStack stack) {
-        danny.setItemSlot(slot, stack);
-        danny.setDropChance(slot, 0.0F);
+        BossCombatCore.equipNoDrop(danny, slot, stack);
     }
 
     static ItemStack createSword() {
@@ -1913,66 +1333,31 @@ public class D4nnyCombatCore {
     }
 
     static Vec3 flatDir(Vec3 from, Vec3 to) {
-        double dx = to.x - from.x;
-        double dz = to.z - from.z;
-        double len = Math.sqrt(dx * dx + dz * dz);
-        if (len < 0.0001) return new Vec3(0.0, 0.0, 1.0);
-        return new Vec3(dx / len, 0.0, dz / len);
+        return BossCombatCore.flatDir(from, to);
     }
 
-    /** Moves ONLY his head toward the target; body stays still unless the target wraps past his shoulder angle. */
     static void lookHeadAt(D4nnyEntity danny, Entity target, float maxHeadStep, float maxPitchStep) {
-        lookHeadAtPos(danny, target.getEyePosition(), maxHeadStep, maxPitchStep);
+        BossCombatCore.lookHeadAt(danny, target, maxHeadStep, maxPitchStep);
     }
 
     static void lookHeadAtPos(D4nnyEntity danny, Vec3 pos, float maxHeadStep, float maxPitchStep) {
-        double dx = pos.x - danny.getX();
-        double dy = pos.y - danny.getEyeY();
-        double dz = pos.z - danny.getZ();
-        double horiz = Math.sqrt(dx * dx + dz * dz);
-        float targetYaw = (float) (Math.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
-        float targetPitch = (float) (-(Math.atan2(dy, horiz) * (180.0 / Math.PI)));
-
-        float nextHead = stepAngle(danny.getYHeadRot(), targetYaw, maxHeadStep);
-        float nextPitch = stepAngle(danny.getXRot(), targetPitch, maxPitchStep);
-        danny.setYHeadRot(nextHead);
-        danny.setXRot(nextPitch);
-
-        float twist = wrapDeg(nextHead - danny.yBodyRot);
-        if (Math.abs(twist) > MAX_HEAD_TWIST_DEG) {
-            float needed = danny.yBodyRot + Math.copySign(Math.abs(twist) - MAX_HEAD_TWIST_DEG, twist);
-            float nextBody = stepAngle(danny.yBodyRot, needed, BODY_FOLLOW_SPEED);
-            danny.yBodyRot = nextBody;
-            danny.setYRot(nextBody);
-        }
+        BossCombatCore.lookHeadAtPos(danny, pos, maxHeadStep, maxPitchStep);
     }
 
     static void lookHeadAlongDirection(D4nnyEntity danny, Vec3 dir, float maxHeadStep, float targetPitch) {
-        float targetYaw = (float) (Math.atan2(dir.z, dir.x) * (180.0 / Math.PI)) - 90.0F;
-        danny.setYHeadRot(stepAngle(danny.getYHeadRot(), targetYaw, maxHeadStep));
-        danny.setXRot(stepAngle(danny.getXRot(), targetPitch, PITCH_TURN_SPEED));
+        BossCombatCore.lookHeadAlongDirection(danny, dir, maxHeadStep, targetPitch);
     }
 
     static void turnBodyToward(D4nnyEntity danny, Vec3 dir, float maxBodyStep) {
-        float targetYaw = (float) (Math.atan2(dir.z, dir.x) * (180.0 / Math.PI)) - 90.0F;
-        float nextBody = stepAngle(danny.yBodyRot, targetYaw, maxBodyStep);
-        danny.yBodyRot = nextBody;
-        danny.setYRot(nextBody);
+        BossCombatCore.turnBodyToward(danny, dir, maxBodyStep);
     }
 
     static float stepAngle(float current, float target, float maxStep) {
-        float diff = wrapDeg(target - current);
-        if (Math.abs(diff) <= maxStep) {
-            return current + diff;
-        }
-        return current + Math.copySign(maxStep, diff);
+        return BossCombatCore.stepAngle(current, target, maxStep);
     }
 
     static float wrapDeg(float angle) {
-        float a = angle % 360.0F;
-        if (a >= 180.0F) a -= 360.0F;
-        if (a < -180.0F) a += 360.0F;
-        return a;
+        return BossCombatCore.wrapDeg(angle);
     }
 
     static void sayLine(ServerLevel level, Vec3 pos, String message) {
@@ -1987,9 +1372,6 @@ public class D4nnyCombatCore {
 
     static void playSound(ServerLevel level, Vec3 pos, String soundId, SoundSource source,
                           float volume, float pitch) {
-        SoundEvent sound = BuiltInRegistries.SOUND_EVENT.get(ResourceLocation.withDefaultNamespace(soundId));
-        if (sound != null) {
-            level.playSound(null, pos.x, pos.y, pos.z, sound, source, volume, pitch);
-        }
+        BossCombatCore.playSound(level, pos, soundId, source, volume, pitch);
     }
 }

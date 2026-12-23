@@ -23,12 +23,16 @@ public class AwakeningClientFx {
     private static boolean inAscension = false;
     private static int shiverTicks = 0;
     private static int dannyDarkTicks = 0;
+    private static int ryl3yDarkTicks = 0;
+    private static int noahDarkTicks = 0;
+    private static boolean noahBuilding = false;
+    private static boolean noahTint = false;
 
     public static void handleAction(int action) {
         Minecraft mc = Minecraft.getInstance();
         switch (action) {
             case AwakeningFxPayload.ACTION_PICKUP -> {
-                dannyDarkTicks = 0;
+                clearRitualFx();
                 mc.getMusicManager().stopPlaying();
                 mc.getSoundManager().stop(null, SoundSource.MUSIC);
                 targetDarkness = 1.0F;
@@ -40,7 +44,6 @@ public class AwakeningClientFx {
                 shakeIntensity = Math.max(shakeIntensity, 0.7F);
             }
             case AwakeningFxPayload.ACTION_SILENCE -> {
-                // Cuts EVERY lingering echo so the half-second pause hits dead quiet
                 mc.getSoundManager().stop();
                 silenceDim = 0.35F;
                 shakeIntensity = 0.0F;
@@ -81,10 +84,10 @@ public class AwakeningClientFx {
                 flashAlpha = Math.max(flashAlpha, 0.75F);
                 shakeIntensity = Math.max(shakeIntensity, 1.6F);
                 targetDarkness = Math.max(targetDarkness, 0.78F);
-                dannyDarkTicks = 75; // holds ~3.75s dark before smoothly clearing
+                dannyDarkTicks = 75;
             }
             case AwakeningFxPayload.ACTION_BOW_PICKUP -> {
-                dannyDarkTicks = 0;
+                clearRitualFx();
                 mc.getMusicManager().stopPlaying();
                 mc.getSoundManager().stop(null, SoundSource.MUSIC);
                 targetDarkness = 0.92F;
@@ -103,6 +106,51 @@ public class AwakeningClientFx {
                 targetDarkness = 0.0F;
                 inAscension = false;
             }
+            case AwakeningFxPayload.ACTION_RYL3Y_SPAWN -> {
+                flashAlpha = Math.max(flashAlpha, 0.72F);
+                shakeIntensity = Math.max(shakeIntensity, 1.45F);
+                targetDarkness = Math.max(targetDarkness, 0.58F);
+                ryl3yDarkTicks = 45;
+            }
+            case AwakeningFxPayload.ACTION_NOAH_BUILDUP -> {
+                dannyDarkTicks = 0;
+                ryl3yDarkTicks = 0;
+                mc.getMusicManager().stopPlaying();
+                mc.getSoundManager().stop(null, SoundSource.MUSIC);
+                mc.getSoundManager().stop(null, SoundSource.WEATHER);
+                mc.getSoundManager().stop(null, SoundSource.AMBIENT);
+                noahBuilding = true;
+                noahTint = true;
+                targetDarkness = 1.0F;
+                silenceDim = 0.0F;
+                shakeIntensity = Math.max(shakeIntensity, 0.55F);
+            }
+            case AwakeningFxPayload.ACTION_NOAH_STRIKE -> {
+                noahBuilding = false;
+                noahTint = true;
+                silenceDim = 0.0F;
+                flashAlpha = 1.0F;
+                shakeIntensity = 4.6F;
+                targetDarkness = 1.0F;
+                noahDarkTicks = 95;
+                inAscension = true;
+            }
+            case AwakeningFxPayload.ACTION_NOAH_AFTERSHOCK -> {
+                flashAlpha = Math.max(flashAlpha, 0.45F);
+                shakeIntensity = Math.max(shakeIntensity, 2.3F);
+                targetDarkness = 1.0F;
+                noahTint = true;
+            }
+            case AwakeningFxPayload.ACTION_NOAH_RELEASE -> {
+                inAscension = false;
+                noahBuilding = false;
+                noahTint = false;
+                noahDarkTicks = 0;
+                silenceDim = 0.0F;
+                flashAlpha = Math.max(flashAlpha, 0.75F);
+                shakeIntensity = Math.max(shakeIntensity, 2.8F);
+                targetDarkness = 0.0F;
+            }
             case AwakeningFxPayload.ACTION_RESET -> {
                 darkness = 0.0F;
                 targetDarkness = 0.0F;
@@ -111,9 +159,17 @@ public class AwakeningClientFx {
                 shakeIntensity = 0.0F;
                 inAscension = false;
                 shiverTicks = 0;
-                dannyDarkTicks = 0;
+                clearRitualFx();
             }
         }
+    }
+
+    private static void clearRitualFx() {
+        dannyDarkTicks = 0;
+        ryl3yDarkTicks = 0;
+        noahDarkTicks = 0;
+        noahBuilding = false;
+        noahTint = false;
     }
 
     @SubscribeEvent
@@ -126,17 +182,21 @@ public class AwakeningClientFx {
             return;
         }
 
-        float lerpRate = targetDarkness > darkness ? 0.08F : 0.06F;
+        float lerpRate = targetDarkness > darkness ? 0.09F : 0.06F;
         darkness = Mth.lerp(lerpRate, darkness, targetDarkness);
 
         if (flashAlpha > 0.0F) {
-            flashAlpha = Math.max(0.0F, flashAlpha - 0.06F);
+            flashAlpha = Math.max(0.0F, flashAlpha - 0.055F);
         }
 
-        float minShake = inAscension ? 0.35F : 0.0F;
+        if (noahBuilding && !mc.isPaused()) {
+            shakeIntensity = Math.min(2.2F, shakeIntensity + 0.038F);
+        }
+
+        float minShake = inAscension ? (noahTint ? 0.65F : 0.35F) : 0.0F;
         if (shakeIntensity > minShake) {
-            shakeIntensity = Math.max(minShake, shakeIntensity - 0.1F);
-        } else if (inAscension) {
+            shakeIntensity = Math.max(minShake, shakeIntensity - 0.095F);
+        } else if (inAscension && !noahBuilding) {
             shakeIntensity = minShake;
         }
 
@@ -146,7 +206,23 @@ public class AwakeningClientFx {
 
         if (dannyDarkTicks > 0 && !mc.isPaused()) {
             dannyDarkTicks--;
-            if (dannyDarkTicks == 0 && !inAscension) {
+            if (dannyDarkTicks == 0 && !inAscension && !noahTint) {
+                targetDarkness = 0.0F;
+            }
+        }
+
+        if (ryl3yDarkTicks > 0 && !mc.isPaused()) {
+            ryl3yDarkTicks--;
+            if (ryl3yDarkTicks == 0 && !inAscension && dannyDarkTicks == 0 && !noahTint) {
+                targetDarkness = 0.0F;
+            }
+        }
+
+        if (noahDarkTicks > 0 && !mc.isPaused()) {
+            noahDarkTicks--;
+            if (noahDarkTicks == 0 && !noahBuilding) {
+                inAscension = false;
+                noahTint = false;
                 targetDarkness = 0.0F;
             }
         }
@@ -162,7 +238,6 @@ public class AwakeningClientFx {
         float yawOffset = 0.0F;
         float rollOffset = 0.0F;
 
-        // Impact / dash / awakening camera shake
         if (shakeIntensity > 0.01F) {
             var rand = mc.level.random;
             pitchOffset += (rand.nextFloat() * 2.0F - 1.0F) * shakeIntensity * 1.4F;
@@ -170,13 +245,10 @@ public class AwakeningClientFx {
             rollOffset += (rand.nextFloat() * 2.0F - 1.0F) * shakeIntensity * 0.9F;
         }
 
-        // Weak shivering tremor for 5 seconds after dropping "the sword"
         if (shiverTicks > 0) {
             double time = mc.level.getGameTime() + event.getPartialTick();
             float progress = shiverTicks / (float) SHIVER_TOTAL_TICKS;
-            // Full strength for ~3.75s, then smooth fade-out over the last ~1.25s
             float envelope = Mth.clamp(progress * 4.0F, 0.0F, 1.0F);
-            // Subtle chill pulses so it breathes like shivering rather than constant buzz
             float pulse = 0.55F + 0.45F * Math.abs((float) Math.sin(time * 0.22));
             float strength = envelope * pulse;
 
@@ -197,10 +269,11 @@ public class AwakeningClientFx {
     @SubscribeEvent
     public static void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
         if (darkness <= 0.01F) return;
-        float factor = 1.0F - 0.86F * darkness;
-        event.setRed(event.getRed() * factor);
-        event.setGreen(event.getGreen() * factor);
-        event.setBlue(event.getBlue() * factor * 1.08F);
+        float strength = noahTint ? 0.94F : 0.86F;
+        float factor = 1.0F - strength * darkness;
+        event.setRed(event.getRed() * factor * (noahTint ? 1.10F : 1.0F));
+        event.setGreen(event.getGreen() * factor * (noahTint ? 0.82F : 1.0F));
+        event.setBlue(event.getBlue() * factor * (noahTint ? 1.35F : 1.08F));
     }
 
     @SubscribeEvent

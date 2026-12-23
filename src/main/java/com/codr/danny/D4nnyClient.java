@@ -33,6 +33,7 @@ public class D4nnyClient {
     @SubscribeEvent
     static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(ModEntities.D4NNY.get(), D4nnyRenderer::new);
+        event.registerEntityRenderer(ModEntities.N0AH.get(), N0ahRenderer::new);
     } // <-- closes registerRenderers
 
 } // <-- final brace closing class D4nnyClient
